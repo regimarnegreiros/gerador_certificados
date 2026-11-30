@@ -988,6 +988,14 @@ class TestGuiBase(unittest.TestCase):
             self.assertIn("não encontrado", ign.tabela.item(3, 0).text().lower())
             self.assertEqual(ign.tabela.item(3, 1).text(), "visitante@externo.org")
 
+            # Botões 'Remover' em tabelas usam container centralizado compacto (não colado nas bordas)
+            btn_wrap_tab1 = tbl.cellWidget(0, 6)
+            self.assertTrue(hasattr(btn_wrap_tab1, "botao"))
+            self.assertEqual(btn_wrap_tab1.botao.height(), 26)
+            btn_wrap_ign = ign.tabela.cellWidget(0, 2)
+            self.assertTrue(hasattr(btn_wrap_ign, "botao"))
+            self.assertEqual(btn_wrap_ign.botao.height(), 26)
+
         janela.close()
 
 

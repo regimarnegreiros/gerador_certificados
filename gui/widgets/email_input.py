@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import email_parece_valido, normalizar_lista_emails
-from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo
+from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo, criar_botao_acao_tabela
 
 
 _PERMITIDOS_EMAIL = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-@")
@@ -716,7 +716,7 @@ class ListaEmailsIgnoradosWidget(QWidget):
         for email in self._emails:
             row = self.tabela.rowCount()
             self.tabela.insertRow(row)
-            self.tabela.setRowHeight(row, 36)
+            self.tabela.setRowHeight(row, 38)
 
             nome_exibir = nomes.get(email.lower(), "")
             item_nome = QTableWidgetItem(nome_exibir or "— (não encontrado nas listas)")
@@ -730,18 +730,18 @@ class ListaEmailsIgnoradosWidget(QWidget):
             self.tabela.setItem(row, 0, item_nome)
             self.tabela.setItem(row, 1, item_em)
 
-            btn_rem = QPushButton("Remover")
-            btn_rem.setObjectName("DangerButton")
-            btn_rem.setFixedHeight(28)
-            btn_rem.clicked.connect(lambda _chk=False, alvo=email: self.remover_email(alvo))
-            self.tabela.setCellWidget(row, 2, btn_rem)
+            btn_wrap = criar_botao_acao_tabela(
+                "Remover",
+                lambda _chk=False, alvo=email: self.remover_email(alvo),
+            )
+            self.tabela.setCellWidget(row, 2, btn_wrap)
 
         self.lbl_vazio.setVisible(qtd == 0)
         self.tabela.setVisible(qtd > 0)
         self.btn_limpar_todos.setVisible(qtd > 0)
         if qtd > 0:
-            alt_hdr = max(28, self.tabela.horizontalHeader().sizeHint().height())
-            alt = min(192, alt_hdr + qtd * 36 + 6)
+            alt_hdr = max(30, self.tabela.horizontalHeader().sizeHint().height())
+            alt = min(198, alt_hdr + qtd * 38 + 6)
             self.tabela.setMinimumHeight(alt)
             self.tabela.setMaximumHeight(alt)
 

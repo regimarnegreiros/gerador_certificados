@@ -131,6 +131,14 @@ class TabCertificadosWidget(QWidget):
         self.tabela.setAlternatingRowColors(True)
         self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabela.verticalHeader().setVisible(False)
+        ajustar_colunas_tabela(
+            self.tabela,
+            larguras_minimas={0: 210, 1: 90, 2: 180, 3: 80, 4: 80, 5: 80},
+            larguras_maximas={0: 260, 2: 210},
+            col_expandir=0,
+            altura_linha=32,
+            esticar_ultima=True,
+        )
         tab_v.addWidget(self.tabela, 1)
         layout.addWidget(card_tab, 1)
 
@@ -228,45 +236,43 @@ class TabCertificadosWidget(QWidget):
 
     def _renderizar_tabela(self) -> None:
         self.tabela.setRowCount(0)
-        if self._df_relatorio is None:
-            return
+        if self._df_relatorio is not None:
+            idx_f = self.cmb_filtro.currentIndex()
+            if idx_f == 0:
+                df = self._df_aptos
+            elif idx_f == 1:
+                df = self._df_nao_aptos
+            else:
+                df = self._df_relatorio
 
-        idx_f = self.cmb_filtro.currentIndex()
-        if idx_f == 0:
-            df = self._df_aptos
-        elif idx_f == 1:
-            df = self._df_nao_aptos
-        else:
-            df = self._df_relatorio
+            negrito = QFont()
+            negrito.setBold(True)
 
-        negrito = QFont()
-        negrito.setBold(True)
-
-        for _, row_s in df.iterrows():
-            r = self.tabela.rowCount()
-            self.tabela.insertRow(r)
-            apto = str(row_s.get("Apto por CH", "")).strip()
-            vals = [
-                str(row_s.get("Nome", "")),
-                str(row_s.get("UORG", "") if pd.notna(row_s.get("UORG")) else ""),
-                str(row_s.get("Email", "") if pd.notna(row_s.get("Email")) else ""),
-                str(row_s.get("Presenças", "") if pd.notna(row_s.get("Presenças")) else ""),
-                str(row_s.get("CH Total", "") if pd.notna(row_s.get("CH Total")) else ""),
-                apto,
-            ]
-            for c_idx, txt in enumerate(vals):
-                it = QTableWidgetItem(txt)
-                if c_idx >= 3:
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if c_idx == 5:
-                    it.setFont(negrito)
-                    if apto.upper() == "APTO":
-                        it.setForeground(QColor("#168821"))
-                        it.setBackground(QColor("#E8F5E9"))
-                    else:
-                        it.setForeground(QColor("#C62828"))
-                        it.setBackground(QColor("#FFEBEE"))
-                self.tabela.setItem(r, c_idx, it)
+            for _, row_s in df.iterrows():
+                r = self.tabela.rowCount()
+                self.tabela.insertRow(r)
+                apto = str(row_s.get("Apto por CH", "")).strip()
+                vals = [
+                    str(row_s.get("Nome", "")),
+                    str(row_s.get("UORG", "") if pd.notna(row_s.get("UORG")) else ""),
+                    str(row_s.get("Email", "") if pd.notna(row_s.get("Email")) else ""),
+                    str(row_s.get("Presenças", "") if pd.notna(row_s.get("Presenças")) else ""),
+                    str(row_s.get("CH Total", "") if pd.notna(row_s.get("CH Total")) else ""),
+                    apto,
+                ]
+                for c_idx, txt in enumerate(vals):
+                    it = QTableWidgetItem(txt)
+                    if c_idx >= 3:
+                        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if c_idx == 5:
+                        it.setFont(negrito)
+                        if apto.upper() == "APTO":
+                            it.setForeground(QColor("#168821"))
+                            it.setBackground(QColor("#E8F5E9"))
+                        else:
+                            it.setForeground(QColor("#C62828"))
+                            it.setBackground(QColor("#FFEBEE"))
+                    self.tabela.setItem(r, c_idx, it)
 
         ajustar_colunas_tabela(
             self.tabela,

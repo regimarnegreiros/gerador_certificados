@@ -39,7 +39,7 @@ from core.cursos_repo import (
 )
 from core.presenca import segundos_em_formato_hh_mm_ss
 from core.validator import listar_arquivos_validos
-from gui.theme import ajustar_colunas_tabela
+from gui.theme import ajustar_colunas_tabela, criar_botao_acao_tabela
 from gui.widgets.drop_zone import DropZoneWidget
 from gui.widgets.time_input import CampoHorarioWidget
 
@@ -259,15 +259,16 @@ class TabArquivosWidget(QWidget):
                 )
                 self.tabela_encontros.setCellWidget(row, 5, w_fim)
 
-                btn_rem = QPushButton("Remover")
-                btn_rem.setObjectName("DangerButton")
-                btn_rem.clicked.connect(lambda _chk=False, arq_nome=enc.arquivo: self._ao_remover_presenca(arq_nome))
-                self.tabela_encontros.setCellWidget(row, 6, btn_rem)
+                btn_wrap = criar_botao_acao_tabela(
+                    "Remover",
+                    lambda _chk=False, arq_nome=enc.arquivo: self._ao_remover_presenca(arq_nome),
+                )
+                self.tabela_encontros.setCellWidget(row, 6, btn_wrap)
 
             ajustar_colunas_tabela(
                 self.tabela_encontros,
-                larguras_minimas={0: 78, 1: 135, 2: 86, 3: 90, 4: 108, 5: 108, 6: 82},
-                larguras_maximas={1: 230, 4: 122, 5: 122, 6: 90},
+                larguras_minimas={0: 78, 1: 135, 2: 86, 3: 90, 4: 108, 5: 108, 6: 94},
+                larguras_maximas={1: 230, 4: 122, 5: 122, 6: 98},
                 col_expandir=1,
                 altura_linha=38,
             )

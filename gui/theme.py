@@ -10,7 +10,15 @@ from typing import Dict, Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QTableWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QHBoxLayout,
+    QHeaderView,
+    QPushButton,
+    QTableWidget,
+    QWidget,
+)
 import shiboken6
 
 
@@ -457,6 +465,18 @@ QPushButton#DangerButton {{
 QPushButton#DangerButton:hover {{
     background-color: {COR_ERRO_FUNDO};
 }}
+QPushButton#TableDangerButton {{
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid #FCA5A5;
+    border-radius: 4px;
+    color: {COR_ERRO};
+    padding: 2px 10px;
+    font-size: 9pt;
+    font-weight: 600;
+}}
+QPushButton#TableDangerButton:hover {{
+    background-color: {COR_ERRO_FUNDO};
+}}
 
 /* Abas principais */
 QTabWidget::pane {{
@@ -642,3 +662,26 @@ def aplicar_estado_validacao_campo(widget, estado: str, mensagem: str = "") -> N
     widget.setToolTip(mensagem or "")
     widget.style().unpolish(widget)
     widget.style().polish(widget)
+
+
+def criar_botao_acao_tabela(
+    texto: str,
+    callback,
+    object_name: str = "TableDangerButton",
+    altura_btn: int = 26,
+) -> QWidget:
+    """Retorna container transparente centralizado para botões dentro de células de tabela."""
+    wrap = QWidget()
+    wrap.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(6, 2, 6, 2)
+    lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    btn = QPushButton(texto, wrap)
+    btn.setObjectName(object_name)
+    btn.setFixedHeight(altura_btn)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.clicked.connect(callback)
+    lay.addWidget(btn)
+    wrap.botao = btn
+    return wrap

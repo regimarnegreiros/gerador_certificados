@@ -379,14 +379,17 @@ class TabRelatorioWidget(QWidget):
             self.tabela_matriz.setItem(row, base_col + 2, item_pct)
             self.tabela_matriz.setItem(row, base_col + 3, item_apto)
 
-        larguras_min = {0: 250, 1: 200}
-        for idx_t in range(len(titulos)):
-            larguras_min[2 + idx_t] = 175
-        base_f = 2 + len(titulos)
-        larguras_min[base_f] = 95
-        larguras_min[base_f + 1] = 95
-        larguras_min[base_f + 2] = 80
-        larguras_min[base_f + 3] = 105
+        if len(titulos) == 0:
+            larguras_min = {0: 250, 1: 180, 2: 90, 3: 88, 4: 74, 5: 98}
+        else:
+            larguras_min = {0: 250, 1: 200}
+            for idx_t in range(len(titulos)):
+                larguras_min[2 + idx_t] = 175
+            base_f = 2 + len(titulos)
+            larguras_min[base_f] = 95
+            larguras_min[base_f + 1] = 95
+            larguras_min[base_f + 2] = 80
+            larguras_min[base_f + 3] = 105
 
         ajustar_colunas_tabela(
             self.tabela_matriz,
