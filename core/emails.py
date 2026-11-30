@@ -40,7 +40,7 @@ def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
         processos = _listar_processos_em_execucao()
         if _novo_outlook_ativado_registro() or ("olk.exe" in processos and "outlook.exe" not in processos):
             raise RuntimeError(
-                "O 'Novo Outlook' está ativo neste computador e não oferece suporte à automação usada pelo sistema.\n"
+                "O 'Novo Outlook' está ativo e o Microsoft Outlook Clássico não está aberto.\n"
                 f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
                 "Depois, tente enviar novamente."
             )

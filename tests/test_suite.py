@@ -2250,10 +2250,11 @@ class TestGeradorCertificados(unittest.TestCase):
         import core.diagnostico as diag_mod
         import core.emails as email_mod
 
-        # 1. Novo Outlook ativo sem Outlook Clássico em execução -> ERRO com Abrir Clássico como 1ª opção
+        # 1a. Novo Outlook ativo + Clássico instalado porém fechado -> 1 bloqueio claro orientando abrir Clássico sem precisar desativar Novo Outlook
         with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
              patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
-             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")):
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True):
             app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=False)
         self.assertEqual(app_it.nivel, "ERRO")
         self.assertIn("novo outlook", app_it.resumo.lower())
@@ -2261,8 +2262,18 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertIn("1ª opção", ori_low)
         self.assertIn("2ª opção", ori_low)
         self.assertIn("outlook (clássico)", ori_low)
+        self.assertIn("sem precisar desativar", ori_low)
         self.assertLess(ori_low.index("outlook (clássico)"), ori_low.index("novo outlook"))
-        self.assertEqual(conta_it.nivel, "ERRO")
+        self.assertEqual(conta_it.nivel, "AVISO")
+
+        # 1b. Novo Outlook ativo sem Outlook Clássico encontrado
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=None), \
+             patch.object(diag_mod, "_progid_registrado", return_value=False):
+            app_sem, conta_sem = diag_mod.verificar_outlook_classic(testar_com=False)
+        self.assertEqual(app_sem.nivel, "ERRO")
+        self.assertEqual(conta_sem.nivel, "ERRO")
 
         # 2. Outlook Clássico instalado mas sem perfis MAPI
         with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
@@ -2327,6 +2338,20 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertEqual(app_it.nivel, "OK")
         self.assertEqual(conta_it.nivel, "OK")
         self.assertIn("ana.silva@anm.gov.br", conta_it.resumo)
+
+        # 5b. Mesmo com chave UseNewOutlook=1 e olk.exe aberto, se o Outlook Clássico estiver aberto e logado -> OK!
+        ns_off.Offline = False
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe", "olk.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            app_side, conta_side = diag_mod.verificar_outlook_classic(testar_com=False)
+            self.assertEqual(app_side.nivel, "OK")
+            self.assertEqual(conta_side.nivel, "OK")
+            self.assertIs(email_mod.conectar_outlook(), fake_outlook_off)
 
         # 6. conectar_outlook bloqueia Offline / Accounts==0 / Novo Outlook e aceita MagicMock legado
         with patch.object(email_mod.win32, "GetActiveObject", return_value=fake_outlook_vazio):

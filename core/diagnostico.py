@@ -46,8 +46,9 @@ _OL_CONNECTION_DISCONNECTED = 200
 _VERSOES_OFFICE = ("16.0", "15.0", "14.0")
 
 ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO = (
-    "1ª opção: Abra o aplicativo 'Outlook (clássico)' pelo Menu Iniciar.\n"
-    "2ª opção: Dentro do Outlook, desligue a chave 'Novo Outlook' no canto superior direito."
+    "1ª opção (recomendada): Abra o 'Outlook (clássico)' pelo Menu Iniciar e faça login "
+    "— geralmente isso já basta, sem precisar desativar o Novo Outlook.\n"
+    "2ª opção: Caso prefira, desligue a chave 'Novo Outlook' no canto superior direito."
 )
 
 
@@ -513,22 +514,48 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
     proc_novo = "olk.exe" in processos
     perfis_mapi = _listar_perfis_mapi_outlook()
 
-    # 1. Caso crítico: Novo Outlook ativo no lugar do Outlook Clássico
+    # 1. Caso crítico: Novo Outlook ativo e Outlook Clássico ainda fechado
     if (novo_outlook_reg or proc_novo) and not proc_classic:
+        classico_presente = progid_ok or exe_path is not None
+        if classico_presente:
+            app_item = StatusItemDiagnostico(
+                chave="outlook",
+                nome="Microsoft Outlook Clássico",
+                nivel="ERRO",
+                resumo="O 'Novo Outlook' está ativo e o Outlook Clássico está fechado.",
+                orientacao=ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
+                detalhes={
+                    "progid_ok": progid_ok,
+                    "exe_path": str(exe_path or ""),
+                    "novo_outlook": True,
+                    "proc_classic": False,
+                    "proc_novo": proc_novo,
+                },
+            )
+            conta_item = StatusItemDiagnostico(
+                chave="conta_outlook",
+                nome="Conta / Login do Outlook",
+                nivel="AVISO",
+                resumo="Aguardando abertura do 'Outlook (clássico)' para validar seu login.",
+                orientacao="Após abrir e logar no Outlook Clássico, clique em 'Testar Conexão Outlook'.",
+                detalhes={},
+            )
+            return app_item, conta_item
+
         app_item = StatusItemDiagnostico(
             chave="outlook",
             nome="Microsoft Outlook Clássico",
             nivel="ERRO",
             resumo="O 'Novo Outlook' está ativo; ele não suporta envio automático.",
             orientacao=ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
-            detalhes={"progid_ok": progid_ok, "novo_outlook": True, "proc_classic": False, "proc_novo": proc_novo},
+            detalhes={"progid_ok": False, "novo_outlook": True, "proc_classic": False, "proc_novo": proc_novo},
         )
         conta_item = StatusItemDiagnostico(
             chave="conta_outlook",
             nome="Conta / Login do Outlook",
             nivel="ERRO",
-            resumo="Validação de login pendente até alternar para o Outlook Clássico.",
-            orientacao="Após alternar para o Outlook Clássico, confirme que sua conta institucional está conectada.",
+            resumo="Validação de login pendente até abrir ou instalar o Outlook Clássico.",
+            orientacao="Após abrir o Outlook Clássico, confirme que sua conta institucional está conectada.",
             detalhes={},
         )
         return app_item, conta_item
