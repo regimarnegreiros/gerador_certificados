@@ -907,6 +907,65 @@ class TestGuiBase(unittest.TestCase):
             janela.tab_config.txt_corpo_email.setPlainText("")
             self.assertFalse(janela.tab_config.btn_salvar.isEnabled())
 
+            # Selecionar pessoas das listas (Convidados, Presenças e Servidores) sem digitar e-mail
+            arq_conv_sel = staging / "conv_sel.csv"
+            arq_conv_sel.write_text(
+                "Relatório\nData\nNome\n"
+                "MÁRCIA ALVES <marcia@anm.gov.br>\n"
+                "APOIO TÉCNICO <apoio@anm.gov.br>\n",
+                encoding="utf-8",
+            )
+            janela.tab_arquivos._ao_importar_convidados([str(arq_conv_sel)])
+            arq_pres_sel = staging / "dia_sel.csv"
+            arq_pres_sel.write_text(
+                "1. Resumo\nHora de início\t9/22/26, 8:00:00 AM\nHora de término\t9/22/26, 12:00:00 PM\n"
+                "2. Participantes\nNome\tEmail\tDuração da Reunião\n"
+                "João Pedro\tjoao.pedro@anm.gov.br\t4h 0m 0s\n",
+                encoding="utf-16",
+            )
+            janela.tab_arquivos._ao_importar_presencas([str(arq_pres_sel)])
+
+            arq_serv_sel = staging / "serv_sel.xlsx"
+            pd.DataFrame({
+                "NOME SERVIDOR": ["CARLOS PEREIRA"],
+                "UORG": ["SGP"],
+                "EMAIL": ["carlos.pereira@anm.gov.br"],
+            }).to_excel(arq_serv_sel, index=False)
+            janela._ao_definir_servidores_global([str(arq_serv_sel)])
+
+            participantes = janela.tab_config._listar_participantes_das_listas()
+            emails_disp = {p["email"] for p in participantes}
+            self.assertIn("marcia@anm.gov.br", emails_disp)
+            self.assertIn("joao.pedro@anm.gov.br", emails_disp)
+            self.assertIn("carlos.pereira@anm.gov.br", emails_disp)
+
+            from PySide6.QtWidgets import QDialog
+            from gui.widgets.email_input import _DialogSelecionarDasListas
+
+            dlg_sel = _DialogSelecionarDasListas(participantes, ign.obter_emails())
+            dlg_sel.txt_busca.setText("marcia")
+            self.assertEqual(dlg_sel.tabela_pessoas.rowCount(), 1)
+            dlg_sel._ao_clicar_linha(0, 1)
+            self.assertEqual(dlg_sel.obter_emails_selecionados(), ["marcia@anm.gov.br"])
+
+            # Trocar filtro/escopo preserva seleção anterior e já-ignorado fica bloqueado
+            dlg_sel.txt_busca.setText("")
+            dlg_sel.cmb_escopo.setCurrentIndex(1)
+            dlg_sel.txt_busca.setText("carlos")
+            dlg_sel._ao_clicar_linha(0, 1)
+            selecionados = set(dlg_sel.obter_emails_selecionados())
+            self.assertEqual(selecionados, {"marcia@anm.gov.br", "carlos.pereira@anm.gov.br"})
+            dlg_sel.close()
+
+            with patch.object(_DialogSelecionarDasListas, "exec", return_value=QDialog.DialogCode.Accepted), \
+                 patch.object(_DialogSelecionarDasListas, "obter_emails_selecionados", return_value=["marcia@anm.gov.br", "carlos.pereira@anm.gov.br"]):
+                ign._ao_clicar_selecionar_listas()
+
+            self.assertEqual(
+                ign.obter_emails(),
+                ["apoio@anm.gov.br", "marcia@anm.gov.br", "carlos.pereira@anm.gov.br"],
+            )
+
         janela.close()
 
 

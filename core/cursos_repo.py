@@ -35,6 +35,7 @@ from core.config import (
     JustificativaConfig,
     carregar_app_config,
     carregar_curso_json,
+    email_parece_valido,
     format_time_str,
     parse_time,
     salvar_app_config,
@@ -628,3 +629,128 @@ def remover_justificativa(
     ]
     salvar_curso_json(caminho_json, cfg)
     return cfg
+
+
+def listar_participantes_conhecidos_curso(
+    diretorio_curso: Optional[Path] = None,
+    raiz: Optional[Union[str, Path]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Coleta nomes e e-mails conhecidos das listas de convidados (.csv), listas de presença
+    e (quando houver coluna de e-mail) da planilha global de servidores para seleção rápida.
+    """
+    import pandas as pd
+    from core.presenca import (
+        ler_atividades_reuniao,
+        ler_convocados,
+        ler_presenca,
+        localizar_coluna_servidor,
+        normalizar_texto,
+    )
+
+    por_email: Dict[str, Dict[str, Any]] = {}
+
+    def _registrar(nome_raw: Any, email_raw: Any, origem: str, do_curso: bool) -> None:
+        if email_raw is None or (isinstance(email_raw, float) and pd.isna(email_raw)):
+            return
+        email = str(email_raw).strip().lower()
+        if not email_parece_valido(email):
+            return
+
+        nome = ""
+        if nome_raw is not None and not (isinstance(nome_raw, float) and pd.isna(nome_raw)):
+            nome = normalizar_texto(str(nome_raw))
+        if not nome or nome.upper() == "NAN":
+            nome = email.split("@", 1)[0].upper()
+
+        reg = por_email.get(email)
+        if reg is None:
+            por_email[email] = {
+                "nome": nome,
+                "email": email,
+                "origens": [origem],
+                "do_curso": do_curso,
+            }
+        else:
+            if origem not in reg["origens"]:
+                reg["origens"].append(origem)
+            if do_curso:
+                reg["do_curso"] = True
+            if len(nome) > len(reg["nome"]) and nome != email.split("@", 1)[0].upper():
+                reg["nome"] = nome
+
+    def _achar_col_email(colunas: Any) -> Any:
+        for c in colunas:
+            up = str(c).strip().upper()
+            if up in ("EMAIL", "E-MAIL", "CORREIO", "EMAIL PARTICIPANTE"):
+                return c
+        for c in colunas:
+            up = str(c).strip().upper()
+            if "EMAIL" in up or "E-MAIL" in up or "CORREIO" in up:
+                return c
+        return None
+
+    if diretorio_curso is not None and existe_com_fallback(Path(diretorio_curso)):
+        curso_path = Path(diretorio_curso)
+        pasta_ent = obter_pasta_entrada_curso(curso_path)
+        for arq_conv in listar_arquivos_validos(pasta_ent, (".csv",)):
+            try:
+                df_conv = ler_convocados(arq_conv)
+                for _, row in df_conv.iterrows():
+                    _registrar(row.get("Nome"), row.get("Email"), "Convidados", True)
+            except Exception:
+                continue
+
+        pasta_pres = obter_pasta_presencas_curso(curso_path)
+        for arq_pres in listar_arquivos_validos(pasta_pres, (".csv", ".tsv", ".txt")):
+            try:
+                df_pres = ler_presenca(arq_pres)
+                col_em = _achar_col_email(df_pres.columns)
+                if col_em is not None:
+                    for _, row in df_pres.iterrows():
+                        _registrar(row.get("Nome"), row.get(col_em), "Presenças", True)
+            except Exception:
+                pass
+            try:
+                df_ativ = ler_atividades_reuniao(arq_pres)
+                if df_ativ is not None and not df_ativ.empty:
+                    col_n = localizar_coluna_servidor(df_ativ.columns) or ("Nome" if "Nome" in df_ativ.columns else None)
+                    col_em = _achar_col_email(df_ativ.columns)
+                    if col_em is not None:
+                        for _, row in df_ativ.iterrows():
+                            _registrar(row.get(col_n) if col_n else "", row.get(col_em), "Presenças", True)
+            except Exception:
+                pass
+
+    raiz_alvo: Optional[Path] = Path(raiz) if raiz is not None else None
+    if raiz_alvo is None and diretorio_curso is not None:
+        candidato = Path(diretorio_curso).parent.parent
+        if (candidato / "global").exists():
+            raiz_alvo = candidato
+
+    if raiz_alvo is not None:
+        arq_serv = obter_caminho_servidores_global(raiz_alvo)
+        if existe_com_fallback(arq_serv) and arq_serv.is_file():
+            try:
+                try:
+                    df_serv = pd.read_excel(arq_serv)
+                except (FileNotFoundError, OSError):
+                    df_serv = pd.read_excel(caminho_estendido(arq_serv))
+                col_nome = localizar_coluna_servidor(df_serv.columns)
+                col_em = _achar_col_email(df_serv.columns)
+                if col_nome is not None and col_em is not None:
+                    for _, row in df_serv.iterrows():
+                        _registrar(row.get(col_nome), row.get(col_em), "Servidores", False)
+            except Exception:
+                pass
+
+    resultado: List[Dict[str, Any]] = []
+    for item in por_email.values():
+        resultado.append({
+            "nome": item["nome"],
+            "email": item["email"],
+            "origem": ", ".join(item["origens"]),
+            "do_curso": bool(item["do_curso"]),
+        })
+    resultado.sort(key=lambda r: (r["nome"].upper(), r["email"]))
+    return resultado

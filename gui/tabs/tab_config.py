@@ -36,7 +36,11 @@ from core.config import (
     parse_date,
     validar_curso_config,
 )
-from core.cursos_repo import salvar_curso, sincronizar_encontros_e_autopreencher
+from core.cursos_repo import (
+    listar_participantes_conhecidos_curso,
+    salvar_curso,
+    sincronizar_encontros_e_autopreencher,
+)
 from core.emails import criar_corpo_email
 from gui.theme import aplicar_estado_validacao_campo
 from gui.widgets.date_input import CampoDataWidget
@@ -85,8 +89,9 @@ class TabConfigWidget(QWidget):
     log_solicitado = Signal(str, str)
     avancar_solicitado = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, raiz_dados: Optional[Path] = None):
         super().__init__(parent)
+        self._raiz_dados = raiz_dados
         self._pasta_curso: Optional[Path] = None
         self._cfg: Optional[CursoConfig] = None
         self._valores_carregados: Dict[str, object] = {}
@@ -241,6 +246,7 @@ class TabConfigWidget(QWidget):
         crit_v.addLayout(topo_ign)
 
         self.txt_ignorar_emails = ListaEmailsIgnoradosWidget()
+        self.txt_ignorar_emails.definir_fornecedor_participantes(self._listar_participantes_das_listas)
         self.txt_ignorar_emails.textChanged.connect(self._atualizar_validacao_campos)
         crit_v.addWidget(self.txt_ignorar_emails)
         layout.addWidget(card_criterios)
@@ -293,6 +299,9 @@ class TabConfigWidget(QWidget):
         rodape.addWidget(self.btn_salvar)
         rodape.addWidget(self.btn_avancar)
         root.addLayout(rodape)
+
+    def _listar_participantes_das_listas(self) -> List[Dict[str, object]]:
+        return listar_participantes_conhecidos_curso(self._pasta_curso, raiz=self._raiz_dados)
 
     def carregar_curso(self, pasta_curso: Path, cfg: CursoConfig) -> None:
         self._pasta_curso = pasta_curso

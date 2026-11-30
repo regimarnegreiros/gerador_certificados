@@ -6,12 +6,14 @@ Campos de e-mail guiados:
 """
 
 import re
-from typing import List, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+import unicodedata
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
@@ -27,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import email_parece_valido, normalizar_lista_emails
-from gui.theme import aplicar_estado_validacao_campo
+from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo
 
 
 _PERMITIDOS_EMAIL = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-@")
@@ -215,15 +217,254 @@ class _DialogLoteEmails(QDialog):
             self.accept()
 
 
+def _sem_acentos_lower(texto: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
+
+
+class _DialogSelecionarDasListas(QDialog):
+    """Diálogo com busca e seleção múltipla por nome ou e-mail a partir das listas."""
+
+    def __init__(
+        self,
+        participantes: Sequence[Dict[str, Any]],
+        ignorados_atuais: Sequence[str],
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._participantes = list(participantes)
+        self._ja_ignorados = {e.strip().lower() for e in ignorados_atuais if e.strip()}
+        self._marcados: set[str] = set()
+        self._preenchendo = False
+
+        self.setWindowTitle("Selecionar Pessoas das Listas — ANM")
+        self.resize(700, 470)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(8)
+
+        lbl_info = QLabel(
+            "Se não souber o endereço de e-mail, pesquise pelo nome e marque as pessoas "
+            "das listas (Convidados / Presenças / Servidores) que não devem receber certificado:"
+        )
+        lbl_info.setWordWrap(True)
+        layout.addWidget(lbl_info)
+
+        filtros = QHBoxLayout()
+        filtros.setSpacing(8)
+
+        self.txt_busca = QLineEdit()
+        self.txt_busca.setPlaceholderText("Buscar por nome, e-mail ou origem...")
+        self.txt_busca.textChanged.connect(self._renderizar_linhas)
+
+        self.cmb_escopo = QComboBox()
+        self.cmb_escopo.addItem("Listas do curso (Convidados / Presenças)", userData="curso")
+        self.cmb_escopo.addItem("Todas as fontes (inclui Servidores)", userData="todos")
+
+        tem_do_curso = any(bool(p.get("do_curso")) for p in self._participantes)
+        tem_fora_curso = any(not bool(p.get("do_curso")) for p in self._participantes)
+        if not tem_do_curso and tem_fora_curso:
+            self.cmb_escopo.setCurrentIndex(1)
+        self.cmb_escopo.setVisible(tem_fora_curso)
+        self.cmb_escopo.currentIndexChanged.connect(self._renderizar_linhas)
+
+        filtros.addWidget(self.txt_busca, 1)
+        filtros.addWidget(self.cmb_escopo)
+        layout.addLayout(filtros)
+
+        acoes_sel = QHBoxLayout()
+        self.btn_marcar_visiveis = QPushButton("Marcar visíveis")
+        self.btn_marcar_visiveis.clicked.connect(self._ao_marcar_visiveis)
+        self.btn_desmarcar_todos = QPushButton("Limpar seleção")
+        self.btn_desmarcar_todos.clicked.connect(self._ao_desmarcar_todos)
+        self.lbl_resumo_sel = QLabel("0 selecionada(s)")
+        self.lbl_resumo_sel.setProperty("class", "MutedText")
+
+        acoes_sel.addWidget(self.btn_marcar_visiveis)
+        acoes_sel.addWidget(self.btn_desmarcar_todos)
+        acoes_sel.addStretch(1)
+        acoes_sel.addWidget(self.lbl_resumo_sel)
+        layout.addLayout(acoes_sel)
+
+        self.lbl_sem_dados = QLabel(
+            "Nenhuma pessoa com e-mail válido foi localizada ainda nas listas do curso.\n"
+            "Importe a Lista de Convidados (.csv) ou Listas de Presença na Aba 1."
+        )
+        self.lbl_sem_dados.setProperty("class", "MutedText")
+        self.lbl_sem_dados.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_sem_dados.setWordWrap(True)
+        layout.addWidget(self.lbl_sem_dados)
+
+        self.tabela_pessoas = QTableWidget(0, 4)
+        self.tabela_pessoas.setHorizontalHeaderLabels(["", "Nome", "E-mail", "Origem / Situação"])
+        self.tabela_pessoas.setAlternatingRowColors(True)
+        self.tabela_pessoas.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabela_pessoas.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tabela_pessoas.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tabela_pessoas.verticalHeader().setVisible(False)
+        self.tabela_pessoas.itemChanged.connect(self._ao_alterar_item_tabela)
+        self.tabela_pessoas.cellClicked.connect(self._ao_clicar_linha)
+        layout.addWidget(self.tabela_pessoas, 1)
+
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.btn_confirmar = box.button(QDialogButtonBox.StandardButton.Ok)
+        self.btn_confirmar.setText("Adicionar selecionados")
+        self.btn_confirmar.setObjectName("PrimaryButton")
+        self.btn_confirmar.setEnabled(False)
+        box.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        layout.addWidget(box)
+
+        self._renderizar_linhas()
+
+    def _renderizar_linhas(self) -> None:
+        termo = _sem_acentos_lower(self.txt_busca.text())
+        escopo = self.cmb_escopo.currentData() or "curso"
+
+        filtrados: List[Dict[str, Any]] = []
+        for p in self._participantes:
+            if escopo == "curso" and not p.get("do_curso"):
+                continue
+            alvo_busca = _sem_acentos_lower(f"{p.get('nome', '')} {p.get('email', '')} {p.get('origem', '')}")
+            if termo and termo not in alvo_busca:
+                continue
+            filtrados.append(p)
+
+        tem_algum_disponivel = len(self._participantes) > 0
+        self.lbl_sem_dados.setVisible(not tem_algum_disponivel)
+        self.tabela_pessoas.setVisible(tem_algum_disponivel)
+        self.btn_marcar_visiveis.setEnabled(tem_algum_disponivel)
+        self.btn_desmarcar_todos.setEnabled(len(self._marcados) > 0)
+
+        self._preenchendo = True
+        try:
+            self.tabela_pessoas.setRowCount(0)
+            for p in filtrados:
+                email = str(p.get("email", "")).strip().lower()
+                nome = str(p.get("nome", "")).strip()
+                origem = str(p.get("origem", "")).strip()
+                ja_ign = email in self._ja_ignorados
+
+                row = self.tabela_pessoas.rowCount()
+                self.tabela_pessoas.insertRow(row)
+
+                item_chk = QTableWidgetItem("")
+                item_chk.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item_chk.setData(Qt.ItemDataRole.UserRole, email)
+                if ja_ign:
+                    item_chk.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    item_chk.setCheckState(Qt.CheckState.Checked)
+                else:
+                    item_chk.setFlags(
+                        Qt.ItemFlag.ItemIsEnabled
+                        | Qt.ItemFlag.ItemIsSelectable
+                        | Qt.ItemFlag.ItemIsUserCheckable
+                    )
+                    item_chk.setCheckState(
+                        Qt.CheckState.Checked if email in self._marcados else Qt.CheckState.Unchecked
+                    )
+
+                item_nome = QTableWidgetItem(nome)
+                item_email = QTableWidgetItem(email)
+                item_origem = QTableWidgetItem(f"{origem} (já ignorado)" if ja_ign else origem)
+
+                for it in (item_nome, item_email, item_origem):
+                    it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    if ja_ign:
+                        it.setForeground(QColor("#94A3B8"))
+
+                self.tabela_pessoas.setItem(row, 0, item_chk)
+                self.tabela_pessoas.setItem(row, 1, item_nome)
+                self.tabela_pessoas.setItem(row, 2, item_email)
+                self.tabela_pessoas.setItem(row, 3, item_origem)
+
+            ajustar_colunas_tabela(
+                self.tabela_pessoas,
+                larguras_minimas={0: 36, 1: 210, 2: 205, 3: 135},
+                larguras_maximas={0: 44},
+                col_expandir=1,
+                altura_linha=30,
+            )
+        finally:
+            self._preenchendo = False
+
+        self._atualizar_contador()
+
+    def _ao_alterar_item_tabela(self, item: QTableWidgetItem) -> None:
+        if self._preenchendo or item.column() != 0:
+            return
+        email = str(item.data(Qt.ItemDataRole.UserRole) or "").strip().lower()
+        if not email or email in self._ja_ignorados:
+            return
+        if item.checkState() == Qt.CheckState.Checked:
+            self._marcados.add(email)
+        else:
+            self._marcados.discard(email)
+        self._atualizar_contador()
+
+    def _ao_clicar_linha(self, row: int, col: int) -> None:
+        if col == 0:
+            return
+        item_chk = self.tabela_pessoas.item(row, 0)
+        if item_chk is None or not (item_chk.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return
+        novo = (
+            Qt.CheckState.Unchecked
+            if item_chk.checkState() == Qt.CheckState.Checked
+            else Qt.CheckState.Checked
+        )
+        item_chk.setCheckState(novo)
+
+    def _ao_marcar_visiveis(self) -> None:
+        for row in range(self.tabela_pessoas.rowCount()):
+            it = self.tabela_pessoas.item(row, 0)
+            if it is not None and (it.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+                it.setCheckState(Qt.CheckState.Checked)
+
+    def _ao_desmarcar_todos(self) -> None:
+        self._marcados.clear()
+        self._preenchendo = True
+        try:
+            for row in range(self.tabela_pessoas.rowCount()):
+                it = self.tabela_pessoas.item(row, 0)
+                if it is not None and (it.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+                    it.setCheckState(Qt.CheckState.Unchecked)
+        finally:
+            self._preenchendo = False
+        self._atualizar_contador()
+
+    def _atualizar_contador(self) -> None:
+        qtd = len(self._marcados)
+        self.lbl_resumo_sel.setText(f"{qtd} selecionada(s)")
+        self.btn_confirmar.setEnabled(qtd > 0)
+        self.btn_confirmar.setText(
+            f"Adicionar selecionados ({qtd})" if qtd > 0 else "Adicionar selecionados"
+        )
+        self.btn_desmarcar_todos.setEnabled(qtd > 0)
+
+    def obter_emails_selecionados(self) -> List[str]:
+        ordem = [str(p.get("email", "")).strip().lower() for p in self._participantes]
+        return [e for e in ordem if e in self._marcados]
+
+
 class ListaEmailsIgnoradosWidget(QWidget):
-    """Lista guiada de e-mails ignorados com inclusão individual (+ Adicionar) e em lote."""
+    """Lista guiada de e-mails ignorados com inclusão individual, por listas e em lote."""
 
     textChanged = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._emails: List[str] = []
+        self._fornecedor_participantes: Optional[Callable[[], List[Dict[str, Any]]]] = None
         self._construir_ui()
+
+    def definir_fornecedor_participantes(
+        self,
+        fn: Optional[Callable[[], List[Dict[str, Any]]]],
+    ) -> None:
+        """Define callback que lista nome/e-mail conhecidos para o seletor de pessoas."""
+        self._fornecedor_participantes = fn
 
     def _construir_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -242,6 +483,19 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.btn_adicionar.setToolTip("Adiciona o e-mail digitado à lista de ignorados")
         self.btn_adicionar.clicked.connect(self._ao_clicar_adicionar)
 
+        barra.addWidget(self.txt_novo_email, 1)
+        barra.addWidget(self.btn_adicionar)
+        layout.addLayout(barra)
+
+        opcoes = QHBoxLayout()
+        opcoes.setSpacing(6)
+
+        self.btn_selecionar_listas = QPushButton("Selecionar das listas...")
+        self.btn_selecionar_listas.setToolTip(
+            "Busca pelo nome ou e-mail nas listas importadas para ignorar sem precisar digitar"
+        )
+        self.btn_selecionar_listas.clicked.connect(self._ao_clicar_selecionar_listas)
+
         self.btn_adicionar_lote = QPushButton("Adicionar vários...")
         self.btn_adicionar_lote.setToolTip("Abre uma janela para colar vários e-mails separados por linha")
         self.btn_adicionar_lote.clicked.connect(self._ao_clicar_adicionar_lote)
@@ -251,11 +505,11 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.btn_limpar_todos.clicked.connect(self._ao_clicar_limpar)
         self.btn_limpar_todos.setVisible(False)
 
-        barra.addWidget(self.txt_novo_email, 1)
-        barra.addWidget(self.btn_adicionar)
-        barra.addWidget(self.btn_adicionar_lote)
-        barra.addWidget(self.btn_limpar_todos)
-        layout.addLayout(barra)
+        opcoes.addWidget(self.btn_selecionar_listas)
+        opcoes.addWidget(self.btn_adicionar_lote)
+        opcoes.addStretch(1)
+        opcoes.addWidget(self.btn_limpar_todos)
+        layout.addLayout(opcoes)
 
         self.lbl_feedback = QLabel("")
         self.lbl_feedback.setWordWrap(True)
@@ -349,6 +603,23 @@ class ListaEmailsIgnoradosWidget(QWidget):
                     f"{adicionados} e-mail(s) adicionado(s) à lista"
                     + (f" ({ignorados} ignorado(s))." if ignorados else "."),
                 )
+
+    def _ao_clicar_selecionar_listas(self) -> None:
+        participantes = (
+            self._fornecedor_participantes()
+            if self._fornecedor_participantes is not None
+            else []
+        )
+        dlg = _DialogSelecionarDasListas(participantes, self._emails, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            selecionados = dlg.obter_emails_selecionados()
+            if selecionados:
+                adicionados, _ = self.adicionar_em_lote("\n".join(selecionados))
+                if adicionados > 0:
+                    self._mostrar_feedback(
+                        "ok",
+                        f"{adicionados} pessoa(s) das listas adicionada(s) aos e-mails ignorados.",
+                    )
 
     def _ao_clicar_limpar(self) -> None:
         if not self._emails:

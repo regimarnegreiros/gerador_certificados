@@ -266,7 +266,7 @@ class MainWindow(QMainWindow):
         self.tab_arquivos.log_solicitado.connect(self.log_panel.registrar_log)
         self.tab_arquivos.avancar_solicitado.connect(lambda: self.tabs.setCurrentIndex(1))
 
-        self.tab_config = TabConfigWidget()
+        self.tab_config = TabConfigWidget(raiz_dados=self.raiz_dados)
         self.tab_config.curso_atualizado.connect(self._ao_curso_modificado_na_aba)
         self.tab_config.log_solicitado.connect(self.log_panel.registrar_log)
         self.tab_config.avancar_solicitado.connect(lambda: self.tabs.setCurrentIndex(2))
