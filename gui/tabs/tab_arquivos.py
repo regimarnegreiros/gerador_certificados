@@ -128,10 +128,13 @@ class TabArquivosWidget(QWidget):
         lbl_lote.setProperty("class", "MutedText")
         self.txt_todos_ini = CampoHorarioWidget(placeholder="HH:MM (ex: 08:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
         self.txt_todos_ini.setFixedWidth(155)
+        self.txt_todos_ini.textChanged.connect(self._atualizar_estado_lote)
         self.txt_todos_fim = CampoHorarioWidget(placeholder="HH:MM (ex: 12:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
         self.txt_todos_fim.setFixedWidth(155)
+        self.txt_todos_fim.textChanged.connect(self._atualizar_estado_lote)
 
         self.btn_aplicar_todos = QPushButton("Aplicar a todos")
+        self.btn_aplicar_todos.setEnabled(False)
         self.btn_aplicar_todos.clicked.connect(self._ao_aplicar_todos)
 
         lote_enc.addWidget(lbl_lote)
@@ -197,8 +200,8 @@ class TabArquivosWidget(QWidget):
         else:
             self.drop_presencas.definir_pendente()
 
-        self.btn_aplicar_todos.setEnabled(qtd > 0)
         self.btn_recalcular.setEnabled(qtd > 0)
+        self._atualizar_estado_lote()
         self._preencher_tabela_encontros()
 
     def _preencher_tabela_encontros(self) -> None:
@@ -410,12 +413,42 @@ class TabArquivosWidget(QWidget):
 
     def _normalizar_campo_lote(self, campo: CampoHorarioWidget) -> None:
         campo.corrigir_agora()
+        self._atualizar_estado_lote()
+
+    def _atualizar_estado_lote(self, *_args) -> None:
+        qtd = len(self._cfg.encontros) if self._cfg is not None else 0
+        ini_txt = self.txt_todos_ini.text().strip()
+        fim_txt = self.txt_todos_fim.text().strip()
+        campos_validos = False
+        if ini_txt and fim_txt:
+            try:
+                parse_time(ini_txt)
+                parse_time(fim_txt)
+                campos_validos = True
+            except Exception:
+                campos_validos = False
+
+        habilitado = qtd > 0 and campos_validos
+        self.btn_aplicar_todos.setEnabled(habilitado)
+        if qtd == 0:
+            self.btn_aplicar_todos.setToolTip("Importe ao menos uma lista de presença antes de aplicar horários em lote.")
+        elif not campos_validos:
+            self.btn_aplicar_todos.setToolTip("Preencha Horário Início e Horário Fim válidos para aplicar a todos.")
+        else:
+            self.btn_aplicar_todos.setToolTip("Aplica este intervalo a todos os encontros carregados.")
 
     def _ao_aplicar_todos(self) -> None:
         if self._pasta_curso is None:
             return
         h_ini = self.txt_todos_ini.corrigir_agora()
         h_fim = self.txt_todos_fim.corrigir_agora()
+        if not h_ini or not h_fim:
+            self._atualizar_estado_lote()
+            alvo = self.txt_todos_ini if not h_ini else self.txt_todos_fim
+            alvo.line_edit.setFocus()
+            self.log_solicitado.emit("alerta", "Informe Horário Início e Horário Fim antes de aplicar em lote.")
+            return
+
         h_ini_corr, h_fim_corr = corrigir_intervalo_horarios(h_ini, h_fim, duracao_padrao_min=60)
         if h_ini_corr != h_ini:
             self.txt_todos_ini.setText(h_ini_corr)
@@ -425,7 +458,7 @@ class TabArquivosWidget(QWidget):
         cfg_novo = aplicar_horario_para_todos_encontros(self._pasta_curso, h_ini_corr, h_fim_corr)
         self.carregar_curso(self._pasta_curso, cfg_novo)
         self.curso_atualizado.emit(cfg_novo)
-        self.log_solicitado.emit("sucesso", f"Horário ({h_ini_corr or '-'} às {h_fim_corr or '-'}) aplicado a todos os encontros.")
+        self.log_solicitado.emit("sucesso", f"Horário ({h_ini_corr} às {h_fim_corr}) aplicado a todos os encontros.")
 
     def _ao_recalcular_resumos(self) -> None:
         if self._pasta_curso is None:

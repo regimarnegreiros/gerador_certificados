@@ -825,6 +825,19 @@ class TestGuiBase(unittest.TestCase):
             self.assertEqual(tbl.item(0, 4).text(), "14:00")
             self.assertEqual(tbl.item(0, 5).text(), "17:30")
 
+            # Lote com campos vazios ou apenas um preenchido NÃO habilita e NÃO apaga horários da tabela
+            janela.tab_arquivos.txt_todos_ini.clear()
+            janela.tab_arquivos.txt_todos_fim.clear()
+            self.assertFalse(janela.tab_arquivos.btn_aplicar_todos.isEnabled())
+            janela.tab_arquivos._ao_aplicar_todos()
+            self.assertEqual(tbl.item(0, 4).text(), "14:00")
+            self.assertEqual(tbl.item(0, 5).text(), "17:30")
+
+            janela.tab_arquivos.txt_todos_ini.setText("08:00")
+            self.assertFalse(janela.tab_arquivos.btn_aplicar_todos.isEnabled())
+            janela.tab_arquivos._ao_aplicar_todos()
+            self.assertEqual(tbl.item(0, 4).text(), "14:00")
+
             # Em lote invertido, ajusta fim automaticamente para manter intervalo válido
             janela.tab_arquivos.txt_todos_ini.setText("25:70")
             janela.tab_arquivos.txt_todos_fim.setText("09:00")
