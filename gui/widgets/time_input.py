@@ -5,10 +5,19 @@ com bloqueio de teclas inválidas e correção automática de faixa.
 
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import QTime, Qt
-from PySide6.QtWidgets import QTimeEdit
+from PySide6.QtCore import QSize, QTime, Qt, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QTimeEdit,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.config import corrigir_horario_automatico, parse_time
+from gui.theme import _resolver_pasta_assets_gui
 from gui.widgets.masked_line_edit import CampoMascaradoBase
 
 
@@ -68,6 +77,110 @@ class CampoHorarioLineEdit(CampoMascaradoBase):
             return f"0{digitos}:", 2
         novo = self._formatar_digitos(digitos)
         return novo, digitos_antes
+
+
+class CampoHorarioWidget(QWidget):
+    """Campo HH:MM guiado com setas visíveis ↑/↓ para incremento rápido de 15 min."""
+
+    textChanged = Signal(str)
+    editingFinished = Signal()
+
+    def __init__(
+        self,
+        placeholder: str = "HH:MM",
+        permitir_vazio: bool = True,
+        alinhamento: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
+        compacto: bool = False,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._compacto = compacto
+        root = QHBoxLayout(self)
+        root.setContentsMargins(3, 2, 3, 2) if compacto else root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        box = QFrame(self)
+        box.setObjectName("HorarioContainer")
+        box.setAutoFillBackground(True)
+        hbox = QHBoxLayout(box)
+        hbox.setContentsMargins(0, 0, 0, 0)
+        hbox.setSpacing(0)
+
+        self.line_edit = CampoHorarioLineEdit(
+            placeholder=placeholder,
+            permitir_vazio=permitir_vazio,
+            alinhamento=alinhamento,
+            parent=box,
+        )
+        self.line_edit.setObjectName("HorarioInnerInput")
+        self.line_edit.setMinimumHeight(24 if compacto else 28)
+        self.line_edit.textChanged.connect(self.textChanged.emit)
+        self.line_edit.editingFinished.connect(self.editingFinished.emit)
+
+        setas = QWidget(box)
+        vbox = QVBoxLayout(setas)
+        vbox.setContentsMargins(0, 0, 0, 0)
+        vbox.setSpacing(0)
+
+        assets = _resolver_pasta_assets_gui()
+        self.btn_subir = QToolButton(setas)
+        self.btn_subir.setObjectName("HorarioSpinUp")
+        self.btn_subir.setFixedSize(20, 14 if compacto else 15)
+        self.btn_subir.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_subir.setToolTip("Aumentar 15 minutos")
+        self.btn_subir.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_subir.setAutoRepeat(True)
+        ico_up = assets / "arrow_up.png"
+        if ico_up.exists():
+            self.btn_subir.setIcon(QIcon(str(ico_up)))
+            self.btn_subir.setIconSize(QSize(9, 9))
+        else:
+            self.btn_subir.setText("▲")
+        self.btn_subir.clicked.connect(lambda: self._ao_clicar_seta(1))
+
+        self.btn_descer = QToolButton(setas)
+        self.btn_descer.setObjectName("HorarioSpinDown")
+        self.btn_descer.setFixedSize(20, 14 if compacto else 15)
+        self.btn_descer.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_descer.setToolTip("Diminuir 15 minutos")
+        self.btn_descer.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_descer.setAutoRepeat(True)
+        ico_dn = assets / "arrow_down.png"
+        if ico_dn.exists():
+            self.btn_descer.setIcon(QIcon(str(ico_dn)))
+            self.btn_descer.setIconSize(QSize(9, 9))
+        else:
+            self.btn_descer.setText("▼")
+        self.btn_descer.clicked.connect(lambda: self._ao_clicar_seta(-1))
+
+        vbox.addWidget(self.btn_subir)
+        vbox.addWidget(self.btn_descer)
+
+        hbox.addWidget(self.line_edit, 1)
+        hbox.addWidget(setas)
+        root.addWidget(box)
+
+    def _ao_clicar_seta(self, direcao: int) -> None:
+        self.line_edit._incrementar_minutos(direcao)
+        self.editingFinished.emit()
+
+    def text(self) -> str:
+        return self.line_edit.text()
+
+    def setText(self, texto: str) -> None:
+        self.line_edit.setText(texto)
+
+    def clear(self) -> None:
+        self.line_edit.clear()
+
+    def corrigir_agora(self) -> str:
+        return self.line_edit.corrigir_agora()
+
+    def sizeHint(self) -> QSize:
+        return QSize(104 if self._compacto else 155, 30 if self._compacto else 32)
+
+    def registrar_valor_valido(self, valor: str) -> None:
+        self.line_edit.registrar_valor_valido(valor)
 
 
 class CampoDuracaoTimeEdit(QTimeEdit):

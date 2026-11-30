@@ -248,6 +248,38 @@ QToolButton#CalendarButton:hover {{
     background-color: #E2E8F0;
     border-color: #B6C4D4;
 }}
+QFrame#HorarioContainer {{
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid {COR_BORDA};
+    border-radius: 4px;
+}}
+QFrame#HorarioContainer:focus-within {{
+    border: 1px solid {COR_AZUL_PRIMARIO};
+}}
+QLineEdit#HorarioInnerInput {{
+    border: none;
+    background: transparent;
+    padding: 2px 6px;
+}}
+QToolButton#HorarioSpinUp, QToolButton#HorarioSpinDown {{
+    background-color: #F1F5F9;
+    border: none;
+    border-left: 1px solid {COR_BORDA};
+    padding: 0px;
+}}
+QToolButton#HorarioSpinUp {{
+    border-bottom: 1px solid {COR_BORDA};
+    border-top-right-radius: 3px;
+}}
+QToolButton#HorarioSpinDown {{
+    border-bottom-right-radius: 3px;
+}}
+QToolButton#HorarioSpinUp:hover, QToolButton#HorarioSpinDown:hover {{
+    background-color: #E2E8F0;
+}}
+QToolButton#HorarioSpinUp:pressed, QToolButton#HorarioSpinDown:pressed {{
+    background-color: #CBD5E1;
+}}
 QFrame#CalendarPopup {{
     background-color: {COR_SUPERFICIE};
     border: 1px solid #94A3B8;

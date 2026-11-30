@@ -501,12 +501,60 @@ class TabConfigWidget(QWidget):
         if self._pasta_curso is None:
             return
         try:
+            snap = self._construir_config_do_formulario() if self._cfg is not None else None
             cfg_novo = sincronizar_encontros_e_autopreencher(self._pasta_curso, forcar_recalculo=True)
+            if snap is not None and self._aplicar_campos_nao_csv(snap, cfg_novo):
+                salvar_curso(self._pasta_curso, cfg_novo)
             self.carregar_curso(self._pasta_curso, cfg_novo)
             self.curso_atualizado.emit(cfg_novo)
-            self.log_solicitado.emit("sucesso", "Variáveis recalculadas a partir das listas de presença.")
+            self.log_solicitado.emit(
+                "sucesso",
+                "Carga horária, datas e horários recalculados a partir dos CSVs (custo e critérios preservados).",
+            )
         except Exception as exc:
             QMessageBox.warning(self, "Erro ao recalcular", str(exc))
+
+    @staticmethod
+    def _aplicar_campos_nao_csv(origem: CursoConfig, destino: CursoConfig) -> bool:
+        """Preserva no curso recalculado os campos manuais que não vêm dos CSVs (ex.: custo)."""
+        alterado = False
+        if origem.nome_do_curso.strip() and origem.nome_do_curso != destino.nome_do_curso:
+            destino.nome_do_curso = origem.nome_do_curso
+            alterado = True
+        if abs(float(origem.custo_total_em_reais) - float(destino.custo_total_em_reais or 0.0)) > 1e-6:
+            destino.custo_total_em_reais = float(origem.custo_total_em_reais)
+            alterado = True
+        if origem.local_emissao != destino.local_emissao:
+            destino.local_emissao = origem.local_emissao
+            alterado = True
+        if abs(float(origem.percentual_minimo_carga) - float(destino.percentual_minimo_carga)) > 1e-6:
+            destino.percentual_minimo_carga = float(origem.percentual_minimo_carga)
+            alterado = True
+        if abs(float(origem.percentual_minimo_encontros) - float(destino.percentual_minimo_encontros)) > 1e-6:
+            destino.percentual_minimo_encontros = float(origem.percentual_minimo_encontros)
+            alterado = True
+        if int(origem.tempo_minimo_presenca_minutos) != int(destino.tempo_minimo_presenca_minutos):
+            destino.tempo_minimo_presenca_minutos = int(origem.tempo_minimo_presenca_minutos)
+            alterado = True
+        if list(origem.ignorar_emails) != list(destino.ignorar_emails):
+            destino.ignorar_emails = list(origem.ignorar_emails)
+            alterado = True
+        if origem.assunto_email != destino.assunto_email:
+            destino.assunto_email = origem.assunto_email
+            alterado = True
+        if origem.corpo_email != destino.corpo_email:
+            destino.corpo_email = origem.corpo_email
+            alterado = True
+        return alterado
+
+    def preservar_campos_nao_csv_em(self, destino: CursoConfig) -> bool:
+        """Mescla os campos não-CSV atuais do formulário de Aba 2 sobre um CursoConfig externo."""
+        if self._cfg is None or self._pasta_curso is None:
+            return False
+        if self._cfg.id_curso and destino.id_curso and self._cfg.id_curso != destino.id_curso:
+            return False
+        snap = self._construir_config_do_formulario()
+        return self._aplicar_campos_nao_csv(snap, destino)
 
     @staticmethod
     def _normalizar_data_se_valida(valor: str) -> str:
@@ -516,6 +564,15 @@ class TabConfigWidget(QWidget):
         return corrigir_data_automatica(limpo, fallback=limpo)
 
     def _construir_config_do_formulario(self) -> CursoConfig:
+        for spin in (
+            self.spin_carga_horaria,
+            self.spin_custo_total,
+            self.spin_pct_carga,
+            self.spin_pct_encontros,
+            self.spin_tempo_min,
+        ):
+            spin.interpretText()
+
         base = CursoConfig.from_dict(self._cfg.to_dict()) if self._cfg is not None else CursoConfig()
 
         ch_val = round(float(self.spin_carga_horaria.value()), 2)

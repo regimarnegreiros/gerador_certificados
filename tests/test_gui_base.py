@@ -809,11 +809,21 @@ class TestGuiBase(unittest.TestCase):
         janela.tab_arquivos._ao_importar_presencas([str(arq_d1)])
 
         with patch.object(QMessageBox, "warning", side_effect=lambda _p, t, m: self.fail(f"WARN inesperado: {t}: {m}")):
-            # Ao mudar início de 08:00 para 14:00 (com fim em 12:00), ajusta intervalo para 14:00-18:00 automaticamente
+            # Setas visíveis na Aba 1 (tabela e lote) incrementam 15 min e sincronizam com item/JSON
             tbl = janela.tab_arquivos.tabela_encontros
+            w_ini = tbl.cellWidget(0, 4)
+            w_fim = tbl.cellWidget(0, 5)
+            self.assertIsNotNone(w_ini)
+            self.assertTrue(w_ini.btn_subir.isVisibleTo(tbl) or w_ini.btn_subir.isEnabled())
+            w_ini.btn_subir.click()
+            self.assertEqual(tbl.item(0, 4).text(), "08:15")
+            w_fim.btn_descer.click()
+            self.assertEqual(tbl.item(0, 5).text(), "11:45")
+
+            # Ao mudar início de 08:15 para 14:00 (com fim em 11:45), ajusta intervalo automaticamente
             tbl.item(0, 4).setText("14:00")
             self.assertEqual(tbl.item(0, 4).text(), "14:00")
-            self.assertEqual(tbl.item(0, 5).text(), "18:00")
+            self.assertEqual(tbl.item(0, 5).text(), "17:30")
 
             # Em lote invertido, ajusta fim automaticamente para manter intervalo válido
             janela.tab_arquivos.txt_todos_ini.setText("25:70")
@@ -821,6 +831,17 @@ class TestGuiBase(unittest.TestCase):
             janela.tab_arquivos._ao_aplicar_todos()
             self.assertEqual(janela.tab_arquivos.txt_todos_ini.text(), "23:00")
             self.assertEqual(janela.tab_arquivos.txt_todos_fim.text(), "23:59")
+
+            # Recalcular pelos CSVs na Aba 2 e na Aba 1 NÃO apaga Custo total do curso alterado pelo usuário
+            janela.tab_config.spin_custo_total.setValue(4500.0)
+            janela.tab_config.spin_carga_horaria.setValue(12.0)
+            janela.tab_config._ao_recalcular()
+            self.assertEqual(janela.tab_config.spin_custo_total.value(), 4500.0)
+            self.assertEqual(janela.tab_config.spin_carga_horaria.value(), 4.0)
+
+            janela.tab_config.spin_custo_total.setValue(5250.0)
+            janela.tab_arquivos._ao_recalcular_resumos()
+            self.assertEqual(janela.tab_config.spin_custo_total.value(), 5250.0)
 
             # Na Aba 2: calendário de Data Fim bloqueia anteriores à Data Início e corrigir ao sair ajusta para Início
             janela.tab_config.txt_data_inicio.setText("20/09/2026")

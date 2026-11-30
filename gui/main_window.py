@@ -36,6 +36,7 @@ from core.cursos_repo import (
     listar_cursos,
     obter_curso,
     obter_status_recursos_globais,
+    salvar_curso,
 )
 from gui.tabs.tab_arquivos import TabArquivosWidget
 from gui.tabs.tab_certificados import TabCertificadosWidget
@@ -466,9 +467,12 @@ class MainWindow(QMainWindow):
         """Sincroniza cabeçalho, abas irmãs e badges da sidebar após edição em uma aba."""
         if self.curso_atual_pasta is None:
             return
+        sender = self.sender()
+        if sender is not self.tab_config and self.tab_config._pasta_curso == self.curso_atual_pasta:
+            if self.tab_config.preservar_campos_nao_csv_em(cfg_atualizado):
+                salvar_curso(self.curso_atual_pasta, cfg_atualizado)
         self.curso_atual_cfg = cfg_atualizado
         self._atualizar_cabecalho_curso()
-        sender = self.sender()
         if sender is not self.tab_arquivos:
             self.tab_arquivos.carregar_curso(self.curso_atual_pasta, cfg_atualizado)
         if sender is not self.tab_config:
