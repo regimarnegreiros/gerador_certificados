@@ -579,6 +579,101 @@ QProgressBar::chunk {{
     background-color: {COR_AZUL_PRIMARIO};
     border-radius: 3px;
 }}
+
+/* =========================================================================
+   INDICADOR DE AMBIENTE (HEADER), BANNERS E MODAL DE DIAGNÓSTICO
+   ========================================================================= */
+#EnvStatusButton {{
+    border-radius: 14px;
+    padding: 5px 14px;
+    font-weight: 600;
+    font-size: 8.5pt;
+    border: 1px solid #60A5FA;
+    background-color: #132C57;
+    color: #E2E8F0;
+}}
+#EnvStatusButton:hover {{
+    background-color: #1C3E7A;
+}}
+#EnvStatusButton[nivel="OK"] {{
+    background-color: #103A29;
+    border: 1px solid #34D399;
+    color: #ECFDF5;
+}}
+#EnvStatusButton[nivel="OK"]:hover {{
+    background-color: #16513A;
+}}
+#EnvStatusButton[nivel="AVISO"] {{
+    background-color: #452708;
+    border: 1px solid #FBBF24;
+    color: #FEF3C7;
+}}
+#EnvStatusButton[nivel="AVISO"]:hover {{
+    background-color: #5C350B;
+}}
+#EnvStatusButton[nivel="ERRO"] {{
+    background-color: #5C1418;
+    border: 1px solid #F87171;
+    color: #FEE2E2;
+}}
+#EnvStatusButton[nivel="ERRO"]:hover {{
+    background-color: #7A1A20;
+}}
+
+QFrame#BannerDiagnostico {{
+    border-radius: 6px;
+    border: 1px solid {COR_BORDA};
+    background-color: {COR_SUPERFICIE};
+}}
+QFrame#BannerDiagnostico[nivel="OK"] {{
+    background-color: {COR_SUCESSO_FUNDO};
+    border: 1px solid #9AE6B4;
+}}
+QFrame#BannerDiagnostico[nivel="AVISO"] {{
+    background-color: {COR_AVISO_FUNDO};
+    border: 1px solid #F6AD55;
+}}
+QFrame#BannerDiagnostico[nivel="ERRO"] {{
+    background-color: {COR_ERRO_FUNDO};
+    border: 1px solid #FC8181;
+}}
+
+QFrame#DiagItemCard {{
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid {COR_BORDA};
+    border-radius: 6px;
+}}
+QFrame#DiagItemCard[nivel="OK"] {{
+    border-left: 4px solid {COR_SUCESSO};
+}}
+QFrame#DiagItemCard[nivel="AVISO"] {{
+    border-left: 4px solid {COR_AMBAR_ANM};
+}}
+QFrame#DiagItemCard[nivel="ERRO"] {{
+    border-left: 4px solid {COR_ERRO};
+}}
+
+QLabel#DiagBadge {{
+    border-radius: 10px;
+    padding: 2px 10px;
+    font-weight: 700;
+    font-size: 8pt;
+}}
+QLabel#DiagBadge[nivel="OK"] {{
+    background-color: {COR_SUCESSO_FUNDO};
+    color: {COR_SUCESSO};
+    border: 1px solid #9AE6B4;
+}}
+QLabel#DiagBadge[nivel="AVISO"] {{
+    background-color: {COR_AVISO_FUNDO};
+    color: {COR_AVISO};
+    border: 1px solid #F6AD55;
+}}
+QLabel#DiagBadge[nivel="ERRO"] {{
+    background-color: {COR_ERRO_FUNDO};
+    color: {COR_ERRO};
+    border: 1px solid #FC8181;
+}}
 """
 
 
@@ -677,6 +772,14 @@ def ajustar_colunas_tabela(
             QTimer.singleShot(0, _aplicar_preenchimento_viewport)
 
 
+def repolish_widget(widget) -> None:
+    """Reaplica o stylesheet do widget após alterar propriedades dinâmicas (ex.: 'nivel', 'invalid')."""
+    if widget is None:
+        return
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
 def aplicar_estado_validacao_campo(widget, estado: str, mensagem: str = "") -> None:
     """
     Aplica destaque visual de validação ('invalid', 'warning' ou '') via QSS
@@ -685,8 +788,7 @@ def aplicar_estado_validacao_campo(widget, estado: str, mensagem: str = "") -> N
     widget.setProperty("invalid", "true" if estado == "invalid" else "false")
     widget.setProperty("warning", "true" if estado == "warning" else "false")
     widget.setToolTip(mensagem or "")
-    widget.style().unpolish(widget)
-    widget.style().polish(widget)
+    repolish_widget(widget)
 
 
 def criar_botoes_acao_tabela(

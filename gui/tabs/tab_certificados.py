@@ -38,10 +38,16 @@ from core.certificados import (
     juntar_certificados_pdf,
 )
 from core.config import ConfigValidationError, CursoConfig, obter_configuracao
+from core.diagnostico import (
+    RelatorioDiagnosticoAmbiente,
+    verificar_powerpoint,
+    verificar_recursos_sistema,
+)
 from core.emails import localizar_certificado_pdf
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
 from gui.theme import ajustar_colunas_tabela, criar_botoes_acao_tabela
+from gui.widgets.diagnostico_dialog import BannerDiagnosticoWidget, exibir_bloqueios_se_houver
 from gui.workers import BaseTaskWorker
 
 
@@ -51,6 +57,8 @@ class TabCertificadosWidget(QWidget):
     certificados_atualizados = Signal()
     log_solicitado = Signal(str, str)
     avancar_solicitado = Signal()
+    solicitar_teste_ambiente = Signal()
+    solicitar_diagnostico_ambiente = Signal()
 
     def __init__(self, executar_worker_fn, raiz_dados: Path, parent=None):
         super().__init__(parent)
@@ -69,6 +77,11 @@ class TabCertificadosWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
+
+        self.banner_diagnostico = BannerDiagnosticoWidget(self)
+        self.banner_diagnostico.solicitar_teste_com.connect(self.solicitar_teste_ambiente.emit)
+        self.banner_diagnostico.solicitar_detalhes.connect(self.solicitar_diagnostico_ambiente.emit)
+        layout.addWidget(self.banner_diagnostico)
 
         # Card 1: Geração unificada (individuais + PPTX único + PDF único)
         card_op = QFrame()
@@ -357,6 +370,28 @@ class TabCertificadosWidget(QWidget):
         if caminho is not None:
             salvar_copia_como(self, caminho, filtro)
 
+    def atualizar_diagnostico(self, relatorio: Optional[RelatorioDiagnosticoAmbiente]) -> None:
+        if relatorio is None:
+            self.banner_diagnostico.atualizar_de_itens([], rotulo_testar="Verificar PowerPoint")
+            return
+        itens = [it for it in (relatorio.obter("powerpoint"), relatorio.obter("recursos")) if it is not None]
+        self.banner_diagnostico.atualizar_de_itens(itens, rotulo_testar="Verificar PowerPoint")
+
+    def _verificar_prereq_certificados(self) -> bool:
+        """Verifica rapidamente PowerPoint e permissões antes de iniciar worker."""
+        itens = [
+            verificar_powerpoint(testar_com=False),
+            verificar_recursos_sistema(raiz_dados=self._raiz_dados, pasta_curso=self._pasta_curso),
+        ]
+        return exibir_bloqueios_se_houver(
+            parent=self,
+            banner=self.banner_diagnostico,
+            itens=itens,
+            rotulo_testar="Verificar PowerPoint",
+            titulo_alerta="PowerPoint / Ambiente necessário",
+            prefixo_alerta="Não é possível emitir os certificados no momento:",
+        )
+
     def acao_executar(self) -> None:
         """Executa o fluxo completo: PDFs individuais + PPTX consolidado + PDF único consolidado."""
         if self._pasta_curso is None:
@@ -388,6 +423,9 @@ class TabCertificadosWidget(QWidget):
             config = obter_configuracao(self._pasta_curso)
         except ConfigValidationError as exc:
             QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
+            return
+
+        if not self._verificar_prereq_certificados():
             return
 
         pasta_saida = obter_pasta_saida_curso(self._pasta_curso)

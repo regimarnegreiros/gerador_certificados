@@ -21,21 +21,48 @@ from core.eventos import cancelado, emitir_log, emitir_progresso
 
 
 def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
-    """Conecta à instância do Microsoft Outlook aberta ou inicia uma nova."""
+    """Conecta à instância do Microsoft Outlook Clássico aberta ou inicia uma nova, validando sessão MAPI."""
+    from core.diagnostico import (
+        _OL_CONNECTION_DISCONNECTED,
+        _OL_CONNECTION_OFFLINE,
+        _inspecionar_sessao_outlook,
+        _listar_processos_em_execucao,
+        _novo_outlook_ativado_registro,
+        traduzir_erro_outlook,
+    )
+
+    outlook = None
+    origem_msg = "Conectado ao Microsoft Outlook Clássico em execução."
     try:
         outlook = win32.GetActiveObject("Outlook.Application")
-        emitir_log(on_log, "sucesso", "Conectado ao Microsoft Outlook em execução.")
-        return outlook
     except Exception:
+        processos = _listar_processos_em_execucao()
+        if _novo_outlook_ativado_registro() or ("olk.exe" in processos and "outlook.exe" not in processos):
+            raise RuntimeError(
+                "O 'Novo Outlook' está ativo neste computador e não oferece suporte à automação usada pelo sistema.\n"
+                "Abra o 'Outlook (clássico)' no Menu Iniciar (ou desative a chave 'Novo Outlook' no canto superior direito) e tente novamente."
+            )
         try:
             outlook = win32.Dispatch("Outlook.Application")
-            emitir_log(on_log, "sucesso", "Iniciado novo processo do Microsoft Outlook.")
-            return outlook
+            origem_msg = "Iniciado novo processo do Microsoft Outlook Clássico."
         except Exception as e:
-            raise RuntimeError(
-                f"Não foi possível conectar ao Microsoft Outlook: {e}\n"
-                "Verifique se o aplicativo Outlook está instalado e configurado no computador."
-            )
+            raise RuntimeError(traduzir_erro_outlook(e)) from e
+
+    sessao = _inspecionar_sessao_outlook(outlook)
+    if sessao["contas_inspecionadas"] and sessao["qtd_contas"] == 0:
+        raise RuntimeError(
+            "Nenhuma conta de e-mail está logada ou configurada no Microsoft Outlook Clássico.\n"
+            "Abra o Outlook Clássico, entre com sua conta institucional e aguarde a sincronização antes de enviar."
+        )
+    if sessao["offline"] or sessao["exchange_connection_mode"] in (_OL_CONNECTION_OFFLINE, _OL_CONNECTION_DISCONNECTED):
+        raise RuntimeError(
+            "O Microsoft Outlook Clássico está em modo 'Trabalhar Offline' ou desconectado da rede.\n"
+            "No Outlook Clássico, acesse a aba 'Enviar/Receber' e desative 'Trabalhar Offline' antes de enviar os e-mails."
+        )
+
+    conta_txt = f" ({sessao['contas'][0]})" if sessao["contas"] else ""
+    emitir_log(on_log, "sucesso", f"{origem_msg}{conta_txt}")
+    return outlook
 
 
 def criar_corpo_email(nome: str, template_corpo: str, nome_curso: str) -> str:

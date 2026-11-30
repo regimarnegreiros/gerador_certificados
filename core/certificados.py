@@ -230,6 +230,21 @@ def substituir_textos_powerpoint(apresentacao, substituicoes: Dict[str, str]):
         substituir_textos_slide(slide, substituicoes)
 
 
+def _iniciar_powerpoint_com():
+    """Inicia instância COM do Microsoft PowerPoint com mensagens amigáveis em português."""
+    try:
+        ppt = win32.Dispatch("PowerPoint.Application")
+    except Exception as e:
+        from core.diagnostico import traduzir_erro_powerpoint
+        raise RuntimeError(traduzir_erro_powerpoint(e)) from e
+
+    try:
+        ppt.DisplayAlerts = 1  # ppAlertsNone (bloqueia caixas de diálogo modais)
+    except Exception:
+        pass
+    return ppt
+
+
 def gerar_pdf_pessoa(
     linha: pd.Series,
     modelo_powerpoint: Path,
@@ -280,11 +295,7 @@ def gerar_pdf_pessoa(
 
     try:
         if ppt_instancia is None:
-            ppt_instancia = win32.Dispatch("PowerPoint.Application")
-            try:
-                ppt_instancia.DisplayAlerts = 1  # ppAlertsNone (bloqueia caixas de diálogo modais)
-            except Exception:
-                pass
+            ppt_instancia = _iniciar_powerpoint_com()
             powerpoint_criado_localmente = True
 
         # Abre o modelo diretamente como cópia independente (Untitled=True, ReadOnly=True) e sem janela (WithWindow=False)
@@ -372,11 +383,7 @@ def gerar_powerpoint_consolidado(
 
     try:
         if ppt_instancia is None:
-            ppt_instancia = win32.Dispatch("PowerPoint.Application")
-            try:
-                ppt_instancia.DisplayAlerts = 1
-            except Exception:
-                pass
+            ppt_instancia = _iniciar_powerpoint_com()
             powerpoint_criado_localmente = True
 
         caminho_modelo_abrir = str(modelo_powerpoint.resolve())
@@ -504,15 +511,7 @@ def gerar_todos_certificados(
     emitir_log(on_log, "info", f"Iniciando geração de certificados ({total} participante(s) apto(s))...")
 
     # Inicia o PowerPoint UMA ÚNICA VEZ antes do loop para garantir velocidade e estabilidade total
-    powerpoint = None
-    try:
-        powerpoint = win32.Dispatch("PowerPoint.Application")
-        try:
-            powerpoint.DisplayAlerts = 1  # ppAlertsNone (impede travamentos com janelas modais)
-        except Exception:
-            pass
-    except Exception as e:
-        raise RuntimeError(f"Não foi possível inicializar o Microsoft PowerPoint: {e}")
+    powerpoint = _iniciar_powerpoint_com()
 
     foi_cancelado = False
     try:

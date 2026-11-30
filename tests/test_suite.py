@@ -2211,6 +2211,171 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertEqual(itens_status[0]["Status"], "ENVIADO")
         self.assertTrue(any(pasta_logs_em.glob("log_envio_*.xlsx")))
 
+    def test_diagnostico_powerpoint_estados_e_traducao_com(self):
+        from unittest.mock import MagicMock, patch
+        import core.diagnostico as diag_mod
+        import core.certificados as cert_mod
+
+        # 1. Ausência de PowerPoint Desktop (nem executável nem ProgID)
+        with patch.object(diag_mod, "_localizar_executavel_office", return_value=None), \
+             patch.object(diag_mod, "_progid_registrado", return_value=False):
+            item = diag_mod.verificar_powerpoint(testar_com=False)
+        self.assertEqual(item.nivel, "ERRO")
+        self.assertIn("powerpoint", item.resumo.lower())
+        self.assertIn("desktop", item.orientacao.lower())
+
+        # 2. Tradução de HRESULTs técnicos para português legível
+        self.assertIn("não está instalado", diag_mod.traduzir_erro_powerpoint(Exception("(-2147221005, 'Cadeia de classe inválida')")).lower())
+        self.assertIn("aguardando resposta", diag_mod.traduzir_erro_powerpoint(Exception("-2147417846 message filter")).lower())
+
+        # 3. Falha ao conectar COM via testar_com=True
+        with patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/POWERPNT.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", side_effect=Exception("sem instancia")), \
+             patch.object(diag_mod.win32, "Dispatch", side_effect=Exception("-2147221164 Classe não registrada")):
+            item_com = diag_mod.verificar_powerpoint(testar_com=True)
+        self.assertEqual(item_com.nivel, "ERRO")
+        self.assertIn("desabilitada", item_com.orientacao.lower())
+
+        # 4. _iniciar_powerpoint_com em core/certificados propaga mensagem amigável
+        with patch.object(cert_mod.win32, "Dispatch", side_effect=Exception("-2147221005 Invalid class string")):
+            with self.assertRaises(RuntimeError) as ctx:
+                cert_mod._iniciar_powerpoint_com()
+        self.assertIn("não está instalado", str(ctx.exception).lower())
+
+    def test_diagnostico_outlook_classic_novo_outlook_sem_conta_offline_e_conectado(self):
+        from unittest.mock import MagicMock, patch
+        import core.diagnostico as diag_mod
+        import core.emails as email_mod
+
+        # 1. Novo Outlook ativo sem Outlook Clássico em execução -> ERRO orientando trocar chave
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=False)
+        self.assertEqual(app_it.nivel, "ERRO")
+        self.assertIn("novo outlook", app_it.resumo.lower())
+        self.assertIn("clássico", app_it.orientacao.lower())
+        self.assertEqual(conta_it.nivel, "ERRO")
+
+        # 2. Outlook Clássico instalado mas sem perfis MAPI
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=[]):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=False)
+        self.assertEqual(app_it.nivel, "OK")
+        self.assertEqual(conta_it.nivel, "ERRO")
+        self.assertIn("nenhuma conta", conta_it.resumo.lower())
+
+        # 3. Outlook Clássico ativo (COM) sem conta logada (Accounts.Count == 0)
+        fake_outlook_vazio = MagicMock()
+        ns_vazio = fake_outlook_vazio.GetNamespace.return_value
+        ns_vazio.Accounts.Count = 0
+        ns_vazio.Offline = False
+        ns_vazio.ExchangeConnectionMode = 700
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_vazio):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_it.nivel, "OK")
+        self.assertEqual(conta_it.nivel, "ERRO")
+        self.assertIn("nenhuma conta", conta_it.resumo.lower())
+
+        # 4. Outlook Clássico logado, porém em modo Offline
+        fake_outlook_off = MagicMock()
+        ns_off = fake_outlook_off.GetNamespace.return_value
+        ns_off.Accounts.Count = 1
+        acc_off = MagicMock()
+        acc_off.SmtpAddress = "ana.silva@anm.gov.br"
+        ns_off.Accounts.Item.return_value = acc_off
+        ns_off.Offline = True
+        ns_off.ExchangeConnectionMode = 700
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_it.nivel, "OK")
+        self.assertEqual(conta_it.nivel, "ERRO")
+        self.assertIn("offline", conta_it.resumo.lower())
+
+        # 5. Outlook Clássico conectado e online
+        ns_off.Offline = False
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_it.nivel, "OK")
+        self.assertEqual(conta_it.nivel, "OK")
+        self.assertIn("ana.silva@anm.gov.br", conta_it.resumo)
+
+        # 6. conectar_outlook bloqueia Offline / Accounts==0 / Novo Outlook e aceita MagicMock legado
+        with patch.object(email_mod.win32, "GetActiveObject", return_value=fake_outlook_vazio):
+            with self.assertRaises(RuntimeError) as ctx_v:
+                email_mod.conectar_outlook()
+        self.assertIn("nenhuma conta", str(ctx_v.exception).lower())
+
+        ns_off.Offline = True
+        with patch.object(email_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            with self.assertRaises(RuntimeError) as ctx_o:
+                email_mod.conectar_outlook()
+        self.assertIn("offline", str(ctx_o.exception).lower())
+
+        with patch.object(email_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
+            with self.assertRaises(RuntimeError) as ctx_n:
+                email_mod.conectar_outlook()
+        self.assertIn("novo outlook", str(ctx_n.exception).lower())
+
+        # Compatibilidade com MagicMock puro sem campos tipados em testes legados
+        fake_outlook_legado = MagicMock()
+        with patch.object(email_mod.win32, "GetActiveObject", return_value=fake_outlook_legado):
+            self.assertIs(email_mod.conectar_outlook(), fake_outlook_legado)
+
+    def test_diagnostico_recursos_e_arquivos_temporarios_office(self):
+        from pptx import Presentation
+        import core.diagnostico as diag_mod
+
+        raiz = self.temp_dir / "dados"
+        curso = raiz / "cursos" / "c_2026_001"
+        staging = self.temp_dir / "staging_rec"
+        staging.mkdir(parents=True, exist_ok=True)
+        curso.mkdir(parents=True, exist_ok=True)
+
+        arq_serv = staging / "serv.xlsx"
+        pd.DataFrame({"NOME SERVIDOR": ["ANA"], "UORG": ["SGP"], "EMAIL": ["ana@anm.gov.br"]}).to_excel(arq_serv, index=False)
+        arq_mod = staging / "mod.pptx"
+        prs = Presentation()
+        prs.slides.add_slide(prs.slide_layouts[6])
+        prs.save(arq_mod)
+        definir_servidores_global(arq_serv, raiz=raiz)
+        definir_modelo_global(arq_mod, raiz=raiz)
+
+        (curso / "~$modelo_certificado.pptx").write_text("lock")
+        item_aviso = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
+        self.assertEqual(item_aviso.nivel, "AVISO")
+        self.assertIn("~$modelo_certificado.pptx", item_aviso.resumo)
+
+        (curso / "~$modelo_certificado.pptx").unlink()
+        item_ok = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
+        self.assertEqual(item_ok.nivel, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

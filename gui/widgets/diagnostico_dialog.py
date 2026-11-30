@@ -1,0 +1,472 @@
+"""Componentes visuais compartilhados de diagnóstico do ambiente Windows / Office."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.diagnostico import (
+    RelatorioDiagnosticoAmbiente,
+    StatusItemDiagnostico,
+    verificar_ambiente_completo,
+)
+from gui.theme import (
+    COR_AVISO,
+    COR_BORDA,
+    COR_ERRO,
+    COR_FUNDO_GERAL,
+    COR_SUCESSO,
+    COR_TEXTO,
+    COR_TEXTO_SUAVE,
+    repolish_widget,
+)
+from gui.workers import BaseTaskWorker
+
+_LABELS_NIVEL = {
+    "OK": "OK",
+    "AVISO": "ATENÇÃO",
+    "ERRO": "BLOQUEIO",
+}
+
+_ORDEM_SEVERIDADE = {"OK": 0, "AVISO": 1, "ERRO": 2}
+
+
+def _rotulo_nivel(nivel: str) -> str:
+    return _LABELS_NIVEL.get(nivel, str(nivel or "INFO"))
+
+
+def formatar_relatorio_texto(relatorio: RelatorioDiagnosticoAmbiente) -> str:
+    """Formata o relatório de diagnóstico em texto simples para área de transferência/suporte."""
+    modo = "Teste ativo (COM / Office)" if relatorio.modo_completo else "Verificação rápida (Registro e processos)"
+    linhas = [
+        f"Diagnóstico do Ambiente — Gerador de Certificados ANM ({relatorio.executado_em})",
+        f"Modo: {modo} | Status geral: {_rotulo_nivel(relatorio.nivel_geral)}",
+        "",
+    ]
+    for item in relatorio.itens:
+        linhas.append(f"[{_rotulo_nivel(item.nivel)}] {item.nome}: {item.resumo}")
+        if item.orientacao:
+            linhas.append(f"  Como resolver: {item.orientacao}")
+        if item.detalhes:
+            pares = [f"{k}={v}" for k, v in item.detalhes.items() if v not in ("", None, [], {})]
+            if pares:
+                linhas.append(f"  Detalhes: {', '.join(pares)}")
+    return "\n".join(linhas)
+
+
+def exibir_bloqueios_se_houver(
+    parent: QWidget,
+    banner: "BannerDiagnosticoWidget",
+    itens: Sequence[StatusItemDiagnostico],
+    rotulo_testar: str,
+    titulo_alerta: str,
+    prefixo_alerta: str,
+) -> bool:
+    """Atualiza o banner inline e exibe alerta legível se existir algum bloqueio ('ERRO')."""
+    banner.atualizar_de_itens(itens, rotulo_testar=rotulo_testar)
+    erros = [it for it in itens if it.nivel == "ERRO"]
+    if not erros:
+        return True
+
+    partes = []
+    for it in erros:
+        bloco = f"• {it.nome}: {it.resumo}"
+        if it.orientacao:
+            bloco += f"\n  Como resolver: {it.orientacao}"
+        partes.append(bloco)
+
+    QMessageBox.warning(parent, titulo_alerta, f"{prefixo_alerta}\n\n" + "\n\n".join(partes))
+    return False
+
+
+class BannerDiagnosticoWidget(QFrame):
+    """Faixa compacta e compartilhada de alerta/status preventivo para as Abas 4 e 5."""
+
+    solicitar_teste_com = Signal()
+    solicitar_detalhes = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("BannerDiagnostico")
+        self.setProperty("nivel", "AVISO")
+        self.nivel_atual = "AVISO"
+        self.itens_atuais: Sequence[StatusItemDiagnostico] = ()
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 9, 12, 9)
+        layout.setSpacing(10)
+
+        col_txt = QVBoxLayout()
+        col_txt.setSpacing(2)
+
+        self.lbl_titulo = QLabel("Verificando ambiente...")
+        self.lbl_titulo.setWordWrap(True)
+        self.lbl_titulo.setStyleSheet("font-weight: 700; font-size: 9.5pt; border: none; background: transparent;")
+
+        self.lbl_orientacao = QLabel("")
+        self.lbl_orientacao.setWordWrap(True)
+        self.lbl_orientacao.setStyleSheet(
+            f"font-size: 8.5pt; color: {COR_TEXTO}; border: none; background: transparent;"
+        )
+        self.lbl_orientacao.setVisible(False)
+
+        col_txt.addWidget(self.lbl_titulo)
+        col_txt.addWidget(self.lbl_orientacao)
+
+        col_btns = QHBoxLayout()
+        col_btns.setSpacing(6)
+
+        self.btn_testar = QPushButton("Testar Conexão")
+        self.btn_testar.setProperty("class", "Secondary")
+        self.btn_testar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_testar.clicked.connect(self.solicitar_teste_com.emit)
+
+        self.btn_detalhes = QPushButton("Diagnóstico")
+        self.btn_detalhes.setProperty("class", "Secondary")
+        self.btn_detalhes.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_detalhes.clicked.connect(self.solicitar_detalhes.emit)
+
+        col_btns.addWidget(self.btn_testar)
+        col_btns.addWidget(self.btn_detalhes)
+
+        layout.addLayout(col_txt, 1)
+        layout.addLayout(col_btns)
+
+    def atualizar_de_itens(
+        self,
+        itens: Sequence[StatusItemDiagnostico],
+        rotulo_testar: str = "Testar Conexão",
+    ) -> None:
+        """Atualiza o banner com base em um ou mais itens de diagnóstico."""
+        self.itens_atuais = list(itens)
+        self.btn_testar.setText(rotulo_testar)
+
+        if not self.itens_atuais:
+            self.nivel_atual = "AVISO"
+            self.setProperty("nivel", "AVISO")
+            self.lbl_titulo.setText("Diagnóstico ainda não executado.")
+            self.lbl_titulo.setStyleSheet(
+                f"font-weight: 700; font-size: 9.5pt; color: {COR_AVISO}; border: none; background: transparent;"
+            )
+            self.lbl_orientacao.setVisible(False)
+            self.btn_detalhes.setText("Diagnóstico")
+            repolish_widget(self)
+            return
+
+        # Prioriza o item de maior severidade
+        item_topo = max(self.itens_atuais, key=lambda it: _ORDEM_SEVERIDADE.get(it.nivel, 0))
+        self.nivel_atual = item_topo.nivel
+        self.setProperty("nivel", item_topo.nivel)
+
+        if item_topo.nivel == "ERRO":
+            cor_tit = COR_ERRO
+            prefixo = "Bloqueio"
+            self.btn_detalhes.setText("Como Resolver")
+        elif item_topo.nivel == "AVISO":
+            cor_tit = COR_AVISO
+            prefixo = "Atenção"
+            self.btn_detalhes.setText("Verificar")
+        else:
+            cor_tit = COR_SUCESSO
+            prefixo = "Pronto"
+            self.btn_detalhes.setText("Detalhes")
+
+        self.lbl_titulo.setStyleSheet(
+            f"font-weight: 700; font-size: 9.5pt; color: {cor_tit}; border: none; background: transparent;"
+        )
+
+        # Resume itens problemáticos ou mostra resumo do principal
+        problemas = [it for it in self.itens_atuais if it.nivel in ("ERRO", "AVISO")]
+        if problemas:
+            resumos = " | ".join(f"{it.nome}: {it.resumo}" for it in problemas)
+            self.lbl_titulo.setText(f"{prefixo} — {resumos}")
+            orientacoes = [it.orientacao for it in problemas if it.orientacao]
+            if orientacoes:
+                self.lbl_orientacao.setText("Como resolver: " + " ".join(orientacoes))
+                self.lbl_orientacao.setVisible(True)
+            else:
+                self.lbl_orientacao.setVisible(False)
+        else:
+            resumos = " | ".join(it.resumo for it in self.itens_atuais)
+            self.lbl_titulo.setText(f"{prefixo} — {resumos}")
+            self.lbl_orientacao.setVisible(False)
+
+        repolish_widget(self)
+
+
+class DialogDiagnosticoAmbiente(QDialog):
+    """Janela modal detalhada para verificar PowerPoint, Outlook Clássico, login e permissões."""
+
+    relatorio_atualizado = Signal(object)
+
+    def __init__(
+        self,
+        relatorio: Optional[RelatorioDiagnosticoAmbiente],
+        raiz_dados_getter: Optional[Callable[[], Path]] = None,
+        pasta_curso_getter: Optional[Callable[[], Optional[Path]]] = None,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Diagnóstico do Ambiente — ANM")
+        self.setMinimumSize(700, 560)
+        self.resize(760, 650)
+
+        self._raiz_dados_getter = raiz_dados_getter
+        self._pasta_curso_getter = pasta_curso_getter
+        self._worker_com: Optional[BaseTaskWorker] = None
+        self._relatorio = relatorio
+
+        self._construir_ui()
+        if relatorio is not None:
+            self.aplicar_relatorio(relatorio)
+        else:
+            self.executar_verificacao_rapida()
+
+    def _construir_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(12)
+
+        # Cabeçalho explicativo do diagnóstico
+        topo = QFrame()
+        topo.setProperty("class", "Card")
+        topo_l = QHBoxLayout(topo)
+        topo_l.setContentsMargins(14, 10, 14, 10)
+        topo_l.setSpacing(10)
+
+        col_info = QVBoxLayout()
+        col_info.setSpacing(2)
+        self.lbl_resumo_geral = QLabel("Diagnóstico do Ambiente Windows / Office")
+        self.lbl_resumo_geral.setStyleSheet(f"font-size: 11.5pt; font-weight: 700; color: {COR_TEXTO}; border: none;")
+        self.lbl_sub_geral = QLabel(
+            "Verifica Microsoft PowerPoint, Outlook Clássico (vs. Novo Outlook), conta logada e permissões da pasta."
+        )
+        self.lbl_sub_geral.setWordWrap(True)
+        self.lbl_sub_geral.setStyleSheet(f"font-size: 8.5pt; color: {COR_TEXTO_SUAVE}; border: none;")
+        col_info.addWidget(self.lbl_resumo_geral)
+        col_info.addWidget(self.lbl_sub_geral)
+
+        self.lbl_badge_geral = QLabel("VERIFICANDO")
+        self.lbl_badge_geral.setObjectName("DiagBadge")
+        self.lbl_badge_geral.setProperty("nivel", "AVISO")
+        self.lbl_badge_geral.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        topo_l.addLayout(col_info, 1)
+        topo_l.addWidget(self.lbl_badge_geral)
+        layout.addWidget(topo)
+
+        # Área rolável para cards dos itens
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet(f"QScrollArea {{ border: 1px solid {COR_BORDA}; border-radius: 6px; background: {COR_FUNDO_GERAL}; }}")
+
+        self._container_cards = QWidget()
+        self._container_cards.setStyleSheet(f"background-color: {COR_FUNDO_GERAL};")
+        self._cards_layout = QVBoxLayout(self._container_cards)
+        self._cards_layout.setContentsMargins(10, 10, 10, 10)
+        self._cards_layout.setSpacing(10)
+        self._cards_layout.addStretch(1)
+
+        scroll.setWidget(self._container_cards)
+        layout.addWidget(scroll, 1)
+
+        # Rodapé com ações
+        rodape = QHBoxLayout()
+        rodape.setSpacing(8)
+
+        self.btn_verificar_rapido = QPushButton("Atualizar Status")
+        self.btn_verificar_rapido.setProperty("class", "Secondary")
+        self.btn_verificar_rapido.clicked.connect(self.executar_verificacao_rapida)
+
+        self.btn_testar_com = QPushButton("Testar Conexão com Office (COM)")
+        self.btn_testar_com.setObjectName("PrimaryButton")
+        self.btn_testar_com.clicked.connect(self.executar_teste_com)
+
+        self.btn_copiar = QPushButton("Copiar Diagnóstico")
+        self.btn_copiar.setProperty("class", "Secondary")
+        self.btn_copiar.clicked.connect(self.acao_copiar)
+
+        self.btn_fechar = QPushButton("Fechar")
+        self.btn_fechar.setProperty("class", "Secondary")
+        self.btn_fechar.clicked.connect(self.accept)
+
+        rodape.addWidget(self.btn_verificar_rapido)
+        rodape.addWidget(self.btn_testar_com)
+        rodape.addStretch(1)
+        rodape.addWidget(self.btn_copiar)
+        rodape.addWidget(self.btn_fechar)
+        layout.addLayout(rodape)
+
+    def _obter_caminhos(self) -> tuple[Optional[Path], Optional[Path]]:
+        raiz = self._raiz_dados_getter() if self._raiz_dados_getter else None
+        pasta = self._pasta_curso_getter() if self._pasta_curso_getter else None
+        return raiz, pasta
+
+    def aplicar_relatorio(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
+        """Renderiza todos os cards de diagnóstico a partir de RelatorioDiagnosticoAmbiente."""
+        self._relatorio = relatorio
+
+        nivel = relatorio.nivel_geral
+        self.lbl_badge_geral.setProperty("nivel", nivel)
+        self.lbl_badge_geral.setText(_rotulo_nivel(nivel))
+        repolish_widget(self.lbl_badge_geral)
+
+        modo_txt = "Teste completo via automação COM" if relatorio.modo_completo else "Verificação rápida (Registro e processos)"
+        if relatorio.qtd_erros > 0:
+            resumo_txt = f"{relatorio.qtd_erros} bloqueio(s) encontrado(s) — confira as orientações abaixo"
+        elif relatorio.qtd_avisos > 0:
+            resumo_txt = f"Ambiente utilizável com {relatorio.qtd_avisos} ponto(s) de atenção"
+        else:
+            resumo_txt = "Todos os requisitos principais estão prontos para uso"
+
+        self.lbl_resumo_geral.setText(resumo_txt)
+        self.lbl_sub_geral.setText(f"{modo_txt}  •  Última verificação: {relatorio.executado_em}")
+
+        # Limpa cards anteriores mantendo o stretch final
+        while self._cards_layout.count() > 1:
+            child = self._cards_layout.takeAt(0)
+            if child.widget() is not None:
+                child.widget().deleteLater()
+
+        for idx, item in enumerate(relatorio.itens):
+            card = self._criar_card_item(item)
+            self._cards_layout.insertWidget(idx, card)
+
+    def _criar_card_item(self, item: StatusItemDiagnostico) -> QFrame:
+        card = QFrame()
+        card.setObjectName("DiagItemCard")
+        card.setProperty("nivel", item.nivel)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
+        lbl_nome = QLabel(item.nome)
+        lbl_nome.setStyleSheet(f"font-weight: 700; font-size: 10pt; color: {COR_TEXTO}; border: none;")
+
+        lbl_badge = QLabel(_rotulo_nivel(item.nivel))
+        lbl_badge.setObjectName("DiagBadge")
+        lbl_badge.setProperty("nivel", item.nivel)
+
+        hdr.addWidget(lbl_nome, 1)
+        hdr.addWidget(lbl_badge)
+        lay.addLayout(hdr)
+
+        lbl_resumo = QLabel(item.resumo)
+        lbl_resumo.setWordWrap(True)
+        lbl_resumo.setStyleSheet(f"font-size: 9pt; color: {COR_TEXTO}; border: none;")
+        lay.addWidget(lbl_resumo)
+
+        if item.orientacao:
+            lbl_ori = QLabel(f"Como resolver: {item.orientacao}")
+            lbl_ori.setWordWrap(True)
+            lbl_ori.setStyleSheet(
+                "font-size: 8.5pt; color: #334155; background-color: #F8FAFC; "
+                f"border: 1px solid {COR_BORDA}; border-radius: 4px; padding: 6px 8px;"
+            )
+            lay.addWidget(lbl_ori)
+
+        detalhe_txt = self._formatar_detalhes_curtos(item)
+        if detalhe_txt:
+            lbl_det = QLabel(detalhe_txt)
+            lbl_det.setWordWrap(True)
+            lbl_det.setStyleSheet(f"font-size: 8pt; color: {COR_TEXTO_SUAVE}; border: none;")
+            lay.addWidget(lbl_det)
+
+        return card
+
+    def _formatar_detalhes_curtos(self, item: StatusItemDiagnostico) -> str:
+        det = item.detalhes or {}
+        partes = []
+        if det.get("exe_path"):
+            partes.append(f"Executável: {det['exe_path']}")
+        if det.get("contas"):
+            partes.append(f"Conta(s): {', '.join(det['contas'])}")
+        elif det.get("perfis"):
+            partes.append(f"Perfil(is) MAPI: {', '.join(det['perfis'])}")
+        if det.get("temporarios"):
+            partes.append(f"Arquivos abertos (~$): {', '.join(det['temporarios'])}")
+        return "  |  ".join(partes)
+
+    def executar_verificacao_rapida(self) -> RelatorioDiagnosticoAmbiente:
+        """Executa checagem leve imediata (Registro + processos) e atualiza a janela."""
+        raiz, pasta = self._obter_caminhos()
+        relatorio = verificar_ambiente_completo(raiz_dados=raiz, pasta_curso=pasta, testar_com=False)
+        self.aplicar_relatorio(relatorio)
+        self.relatorio_atualizado.emit(relatorio)
+        return relatorio
+
+    def executar_teste_com(self) -> None:
+        """Executa teste completo via COM em thread separada sem travar a interface."""
+        if self._worker_com is not None and self._worker_com.isRunning():
+            return
+
+        raiz, pasta = self._obter_caminhos()
+        self.btn_testar_com.setEnabled(False)
+        self.btn_verificar_rapido.setEnabled(False)
+        self.btn_testar_com.setText("Testando PowerPoint e Outlook...")
+        self.lbl_resumo_geral.setText("Executando teste de conexão com Microsoft PowerPoint e Outlook...")
+
+        worker = BaseTaskWorker(
+            verificar_ambiente_completo,
+            kwargs={"raiz_dados": raiz, "pasta_curso": pasta, "testar_com": True},
+            usar_com=True,
+            suporta_cancelamento=False,
+            suporta_progresso=False,
+            suporta_log=False,
+            suporta_item_status=False,
+            parent=self,
+        )
+        self._worker_com = worker
+
+        estado = {"relatorio": None, "erro": None}
+        worker.concluido.connect(lambda res: estado.__setitem__("relatorio", res))
+        worker.erro_ocorrido.connect(lambda msg: estado.__setitem__("erro", msg))
+
+        def _finalizar() -> None:
+            if worker.isRunning():
+                worker.wait(1000)
+            self._worker_com = None
+            self.btn_testar_com.setEnabled(True)
+            self.btn_verificar_rapido.setEnabled(True)
+            self.btn_testar_com.setText("Testar Conexão com Office (COM)")
+
+            if estado["relatorio"] is not None:
+                self.aplicar_relatorio(estado["relatorio"])
+                self.relatorio_atualizado.emit(estado["relatorio"])
+            elif estado["erro"] is not None:
+                self.lbl_resumo_geral.setText(f"Falha ao executar diagnóstico: {estado['erro']}")
+
+            worker.deleteLater()
+
+        worker.finished.connect(_finalizar)
+        worker.start()
+
+    def acao_copiar(self) -> None:
+        if self._relatorio is None:
+            return
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(formatar_relatorio_texto(self._relatorio))
+            self.btn_copiar.setText("Diagnóstico Copiado!")
+
+    def closeEvent(self, event) -> None:
+        if self._worker_com is not None and self._worker_com.isRunning():
+            self._worker_com.wait(3000)
+        super().closeEvent(event)

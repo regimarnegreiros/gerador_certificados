@@ -7,7 +7,7 @@ e a área central com o fluxo em 5 abas.
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -46,6 +46,9 @@ from gui.tabs.tab_relatorio import TabRelatorioWidget
 from gui.widgets.drop_zone import DropZoneWidget
 from gui.widgets.log_panel import LogPanelWidget
 from gui.workers import BaseTaskWorker
+from core.diagnostico import RelatorioDiagnosticoAmbiente, verificar_ambiente_completo
+from gui.theme import repolish_widget
+from gui.widgets.diagnostico_dialog import DialogDiagnosticoAmbiente
 
 
 class MainWindow(QMainWindow):
@@ -65,9 +68,19 @@ class MainWindow(QMainWindow):
         self.resize(1220, 780)
         self.setMinimumSize(1040, 680)
 
+        self.relatorio_ambiente: Optional[RelatorioDiagnosticoAmbiente] = None
+        self._worker_diagnostico: Optional[BaseTaskWorker] = None
+
         self._construir_ui()
         self._atualizar_recursos_globais()
         self._carregar_lista_cursos(selecionar_ultimo=True)
+
+        self._timer_diagnostico = QTimer(self)
+        self._timer_diagnostico.setSingleShot(True)
+        self._timer_diagnostico.timeout.connect(
+            lambda: self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
+        )
+        self._timer_diagnostico.start(250)
 
     # ------------------------------------------------------------------
     # CONSTRUÇÃO DA INTERFACE
@@ -109,7 +122,17 @@ class MainWindow(QMainWindow):
         titulos.addWidget(lbl_titulo)
         titulos.addWidget(lbl_sub)
 
+        self.btn_status_ambiente = QPushButton("Ambiente: verificando...")
+        self.btn_status_ambiente.setObjectName("EnvStatusButton")
+        self.btn_status_ambiente.setProperty("nivel", "CARREGANDO")
+        self.btn_status_ambiente.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_status_ambiente.setToolTip(
+            "Clique para verificar Microsoft PowerPoint, Outlook Clássico, conta logada e permissões."
+        )
+        self.btn_status_ambiente.clicked.connect(self.abrir_diagnostico_ambiente)
+
         layout.addLayout(titulos, 1)
+        layout.addWidget(self.btn_status_ambiente, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
 
     def _criar_sidebar(self) -> QFrame:
@@ -281,9 +304,17 @@ class MainWindow(QMainWindow):
         self.tab_certificados.certificados_atualizados.connect(self._ao_certificados_atualizados)
         self.tab_certificados.log_solicitado.connect(self.log_panel.registrar_log)
         self.tab_certificados.avancar_solicitado.connect(lambda: self.tabs.setCurrentIndex(4))
+        self.tab_certificados.solicitar_teste_ambiente.connect(
+            lambda: self.executar_diagnostico_ambiente(testar_com=True, assincrono=True)
+        )
+        self.tab_certificados.solicitar_diagnostico_ambiente.connect(self.abrir_diagnostico_ambiente)
 
         self.tab_emails = TabEmailsWidget(self._executar_worker)
         self.tab_emails.log_solicitado.connect(self.log_panel.registrar_log)
+        self.tab_emails.solicitar_teste_ambiente.connect(
+            lambda: self.executar_diagnostico_ambiente(testar_com=True, assincrono=True)
+        )
+        self.tab_emails.solicitar_diagnostico_ambiente.connect(self.abrir_diagnostico_ambiente)
 
         self.tabs.addTab(self.tab_arquivos, "1. Arquivos e Horários")
         self.tabs.addTab(self.tab_config, "2. Dados e E-mail")
@@ -432,6 +463,8 @@ class MainWindow(QMainWindow):
                     self._aba_anterior_idx = 1
                     return
         self._aba_anterior_idx = novo_idx
+        if novo_idx in (3, 4):
+            self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
 
     def _carregar_curso_na_tela(self, id_curso: str) -> None:
         if self.curso_atual_id and self.curso_atual_id != id_curso:
@@ -495,6 +528,106 @@ class MainWindow(QMainWindow):
         """Atualiza aba de e-mails e badge na barra lateral após gerar/juntar certificados."""
         self.tab_emails.atualizar_dados()
         self._atualizar_sidebar_sem_recarregar_abas()
+
+    # ------------------------------------------------------------------
+    # DIAGNÓSTICO DO AMBIENTE (POWERPOINT, OUTLOOK CLÁSSICO, RECURSOS)
+    # ------------------------------------------------------------------
+    def _aplicar_relatorio_ambiente(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
+        """Sincroniza o indicador do Header e os banners das abas com o último diagnóstico."""
+        self.relatorio_ambiente = relatorio
+        nivel = relatorio.nivel_geral
+
+        if relatorio.qtd_erros > 0:
+            texto_btn = f"Ambiente: {relatorio.qtd_erros} bloqueio(s)"
+        elif relatorio.qtd_avisos > 0:
+            texto_btn = f"Ambiente: {relatorio.qtd_avisos} alerta(s)"
+        else:
+            texto_btn = "Ambiente: Pronto"
+
+        self.btn_status_ambiente.setText(texto_btn)
+        self.btn_status_ambiente.setProperty("nivel", nivel)
+        repolish_widget(self.btn_status_ambiente)
+
+        linhas_tip = [f"• {it.nome} [{it.nivel}]: {it.resumo}" for it in relatorio.itens]
+        linhas_tip.append("Clique para abrir o Diagnóstico do Ambiente.")
+        self.btn_status_ambiente.setToolTip("\n".join(linhas_tip))
+
+        if hasattr(self, "tab_certificados") and hasattr(self.tab_certificados, "atualizar_diagnostico"):
+            self.tab_certificados.atualizar_diagnostico(relatorio)
+        if hasattr(self, "tab_emails") and hasattr(self.tab_emails, "atualizar_diagnostico"):
+            self.tab_emails.atualizar_diagnostico(relatorio)
+
+    def executar_diagnostico_ambiente(
+        self,
+        testar_com: bool = False,
+        assincrono: bool = False,
+    ) -> Optional[RelatorioDiagnosticoAmbiente]:
+        """Executa diagnóstico leve ou completo (COM) e atualiza a interface."""
+        if not assincrono:
+            relatorio = verificar_ambiente_completo(
+                raiz_dados=self.raiz_dados,
+                pasta_curso=self.curso_atual_pasta,
+                testar_com=testar_com,
+            )
+            self._aplicar_relatorio_ambiente(relatorio)
+            return relatorio
+
+        if self._worker_diagnostico is not None and self._worker_diagnostico.isRunning():
+            return None
+
+        self.btn_status_ambiente.setText("Ambiente: testando Office...")
+        self.btn_status_ambiente.setProperty("nivel", "CARREGANDO")
+        repolish_widget(self.btn_status_ambiente)
+
+        worker = BaseTaskWorker(
+            verificar_ambiente_completo,
+            kwargs={
+                "raiz_dados": self.raiz_dados,
+                "pasta_curso": self.curso_atual_pasta,
+                "testar_com": testar_com,
+            },
+            usar_com=True,
+            suporta_cancelamento=False,
+            suporta_progresso=False,
+            suporta_log=False,
+            suporta_item_status=False,
+            parent=self,
+        )
+        self._worker_diagnostico = worker
+        estado: Dict[str, Any] = {"relatorio": None, "erro": None}
+        worker.concluido.connect(lambda res: estado.__setitem__("relatorio", res))
+        worker.erro_ocorrido.connect(lambda msg: estado.__setitem__("erro", msg))
+
+        def _finalizar_diag() -> None:
+            if worker.isRunning():
+                worker.wait(1000)
+            self._worker_diagnostico = None
+            if estado["relatorio"] is not None:
+                self._aplicar_relatorio_ambiente(estado["relatorio"])
+            else:
+                self.btn_status_ambiente.setText("Ambiente: falha ao verificar")
+                self.btn_status_ambiente.setProperty("nivel", "AVISO")
+                repolish_widget(self.btn_status_ambiente)
+                if estado["erro"]:
+                    self.log_panel.registrar_log("aviso", f"Falha no diagnóstico do ambiente: {estado['erro']}")
+            worker.deleteLater()
+
+        worker.finished.connect(_finalizar_diag)
+        worker.start()
+        return None
+
+    def abrir_diagnostico_ambiente(self) -> None:
+        """Abre a janela modal detalhada com instruções passo a passo e teste COM."""
+        if self.relatorio_ambiente is None:
+            self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
+        dlg = DialogDiagnosticoAmbiente(
+            self.relatorio_ambiente,
+            raiz_dados_getter=lambda: self.raiz_dados,
+            pasta_curso_getter=lambda: self.curso_atual_pasta,
+            parent=self,
+        )
+        dlg.relatorio_atualizado.connect(self._aplicar_relatorio_ambiente)
+        dlg.exec()
 
     # ------------------------------------------------------------------
     # EXECUÇÃO ASSÍNCRONA DE TAREFAS (WORKERS QTHREAD)
@@ -685,6 +818,10 @@ class MainWindow(QMainWindow):
             return False
 
     def closeEvent(self, event) -> None:
+        if hasattr(self, "_timer_diagnostico") and self._timer_diagnostico.isActive():
+            self._timer_diagnostico.stop()
+        if self._worker_diagnostico is not None and self._worker_diagnostico.isRunning():
+            self._worker_diagnostico.wait(3000)
         if self._worker_ativo is not None and self._worker_ativo.isRunning():
             resp = QMessageBox.question(
                 self,

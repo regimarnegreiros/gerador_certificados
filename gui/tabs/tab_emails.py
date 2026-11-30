@@ -28,9 +28,11 @@ from core.caminhos import existe_com_fallback
 from core.certificados import carregar_relatorio_presenca, filtrar_aptos
 from core.config import ConfigValidationError, CursoConfig, email_parece_valido, obter_configuracao
 from core.emails import enviar_email_teste, enviar_todos_emails, localizar_certificado_pdf
+from core.diagnostico import RelatorioDiagnosticoAmbiente, verificar_outlook_classic
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
 from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo
+from gui.widgets.diagnostico_dialog import BannerDiagnosticoWidget, exibir_bloqueios_se_houver
 from gui.widgets.email_input import CampoEmailLineEdit
 from gui.workers import BaseTaskWorker
 
@@ -39,6 +41,8 @@ class TabEmailsWidget(QWidget):
     """Aba 5: Teste de rascunho e disparo em lote via Microsoft Outlook."""
 
     log_solicitado = Signal(str, str)
+    solicitar_teste_ambiente = Signal()
+    solicitar_diagnostico_ambiente = Signal()
 
     def __init__(self, executar_worker_fn, parent=None):
         super().__init__(parent)
@@ -53,6 +57,11 @@ class TabEmailsWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
+
+        self.banner_diagnostico = BannerDiagnosticoWidget(self)
+        self.banner_diagnostico.solicitar_teste_com.connect(self.solicitar_teste_ambiente.emit)
+        self.banner_diagnostico.solicitar_detalhes.connect(self.solicitar_diagnostico_ambiente.emit)
+        layout.addWidget(self.banner_diagnostico)
 
         # Card 1: Teste de conferência no Outlook
         card_teste = QFrame()
@@ -292,6 +301,25 @@ class TabEmailsWidget(QWidget):
         )
         self.tabela_envio.scrollToBottom()
 
+    def atualizar_diagnostico(self, relatorio: Optional[RelatorioDiagnosticoAmbiente]) -> None:
+        if relatorio is None:
+            self.banner_diagnostico.atualizar_de_itens([], rotulo_testar="Testar Conexão Outlook")
+            return
+        itens = [it for it in (relatorio.obter("outlook"), relatorio.obter("conta_outlook")) if it is not None]
+        self.banner_diagnostico.atualizar_de_itens(itens, rotulo_testar="Testar Conexão Outlook")
+
+    def _verificar_prereq_outlook_antes_envio(self) -> bool:
+        """Bloqueia antes de enviar se Novo Outlook, ausência de conta/perfil ou Offline estiverem ativos."""
+        itens = list(verificar_outlook_classic(testar_com=False))
+        return exibir_bloqueios_se_houver(
+            parent=self,
+            banner=self.banner_diagnostico,
+            itens=itens,
+            rotulo_testar="Testar Conexão Outlook",
+            titulo_alerta="Outlook Clássico / Login necessário",
+            prefixo_alerta="Não é possível enviar e-mails no momento:",
+        )
+
     def acao_teste_outlook(self) -> None:
         if self._pasta_curso is None or self._df_aptos.empty:
             return
@@ -315,6 +343,9 @@ class TabEmailsWidget(QWidget):
             config = obter_configuracao(self._pasta_curso)
         except ConfigValidationError as exc:
             QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
+            return
+
+        if not self._verificar_prereq_outlook_antes_envio():
             return
 
         worker = BaseTaskWorker(
@@ -347,6 +378,9 @@ class TabEmailsWidget(QWidget):
             config = obter_configuracao(self._pasta_curso)
         except ConfigValidationError as exc:
             QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
+            return
+
+        if not self._verificar_prereq_outlook_antes_envio():
             return
 
         total = len(self._df_aptos)

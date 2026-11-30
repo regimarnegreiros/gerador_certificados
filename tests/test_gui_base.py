@@ -466,8 +466,13 @@ class TestGuiBase(unittest.TestCase):
             fake_pres.SaveAs.side_effect = _fake_save_as
             fake_ppt.Presentations.Open.return_value = fake_pres
 
+            import core.diagnostico as diag_mod
+            ok_ppt = diag_mod.StatusItemDiagnostico("powerpoint", "Microsoft PowerPoint", "OK", "Pronto.")
+            ok_rec = diag_mod.StatusItemDiagnostico("recursos", "Arquivos e Permissões", "OK", "Pronto.")
             with patch.object(cert_mod.win32, "Dispatch", return_value=fake_ppt), \
-                 patch.object(cert_mod, "gerar_pdf_pessoa", side_effect=_fake_gerar_pdf_pessoa):
+                 patch.object(cert_mod, "gerar_pdf_pessoa", side_effect=_fake_gerar_pdf_pessoa), \
+                 patch("gui.tabs.tab_certificados.verificar_powerpoint", return_value=ok_ppt), \
+                 patch("gui.tabs.tab_certificados.verificar_recursos_sistema", return_value=ok_rec):
                 janela.tab_certificados.acao_executar()
                 self._aguardar_worker(janela)
 
@@ -506,7 +511,10 @@ class TestGuiBase(unittest.TestCase):
 
             fake_outlook.CreateItem.side_effect = _criar_item
 
-            with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook):
+            ok_out_app = diag_mod.StatusItemDiagnostico("outlook", "Microsoft Outlook Clássico", "OK", "Ativo.")
+            ok_out_conta = diag_mod.StatusItemDiagnostico("conta_outlook", "Conta / Login do Outlook", "OK", "Conectado.")
+            with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook), \
+                 patch("gui.tabs.tab_emails.verificar_outlook_classic", return_value=(ok_out_app, ok_out_conta)):
                 janela.tab_emails.acao_teste_outlook()
                 self._aguardar_worker(janela)
                 self.assertEqual(len(fake_mail_itens), 1)
@@ -1014,6 +1022,173 @@ class TestGuiBase(unittest.TestCase):
             btn_wrap_ign = ign.tabela.cellWidget(0, 2)
             self.assertTrue(hasattr(btn_wrap_ign, "botao"))
             self.assertEqual(btn_wrap_ign.botao.height(), 26)
+
+        janela.close()
+
+    def test_diagnostico_header_modal_e_bloqueios_abas_4_e_5(self):
+        from PySide6.QtWidgets import QMessageBox
+        from pptx import Presentation
+        import core.diagnostico as diag_mod
+        from core.cursos_repo import definir_modelo_global, obter_pasta_saida_curso
+        from gui.widgets.diagnostico_dialog import DialogDiagnosticoAmbiente
+
+        raiz = self.temp_dir / "dados_diag"
+        staging = self.temp_dir / "staging_diag"
+        staging.mkdir(parents=True, exist_ok=True)
+
+        relatorio_erro = diag_mod.RelatorioDiagnosticoAmbiente(
+            itens=[
+                diag_mod.StatusItemDiagnostico(
+                    chave="powerpoint",
+                    nome="Microsoft PowerPoint",
+                    nivel="ERRO",
+                    resumo="Microsoft PowerPoint Desktop não encontrado.",
+                    orientacao="Instale o Microsoft PowerPoint Desktop.",
+                ),
+                diag_mod.StatusItemDiagnostico(
+                    chave="outlook",
+                    nome="Microsoft Outlook Clássico",
+                    nivel="ERRO",
+                    resumo="O 'Novo Outlook' está ativo.",
+                    orientacao="Abra o 'Outlook (clássico)' no Menu Iniciar.",
+                ),
+                diag_mod.StatusItemDiagnostico(
+                    chave="conta_outlook",
+                    nome="Conta / Login do Outlook",
+                    nivel="ERRO",
+                    resumo="Conta em modo Offline.",
+                    orientacao="Desative 'Trabalhar Offline'.",
+                ),
+                diag_mod.StatusItemDiagnostico(
+                    chave="recursos",
+                    nome="Arquivos e Permissões",
+                    nivel="OK",
+                    resumo="Pasta gravável.",
+                ),
+            ],
+            executado_em="30/11/2026 12:00:00",
+            modo_completo=False,
+        )
+
+        relatorio_ok = diag_mod.RelatorioDiagnosticoAmbiente(
+            itens=[
+                diag_mod.StatusItemDiagnostico("powerpoint", "Microsoft PowerPoint", "OK", "PowerPoint ativo."),
+                diag_mod.StatusItemDiagnostico("outlook", "Microsoft Outlook Clássico", "OK", "Outlook Clássico ativo."),
+                diag_mod.StatusItemDiagnostico(
+                    "conta_outlook",
+                    "Conta / Login do Outlook",
+                    "OK",
+                    "Conectado e logado como: servidor@anm.gov.br",
+                    detalhes={"contas": ["servidor@anm.gov.br"]},
+                ),
+                diag_mod.StatusItemDiagnostico("recursos", "Arquivos e Permissões", "OK", "Pasta gravável."),
+            ],
+            executado_em="30/11/2026 12:01:00",
+            modo_completo=True,
+        )
+
+        with patch("gui.main_window.verificar_ambiente_completo", return_value=relatorio_erro):
+            janela = MainWindow(raiz_dados=raiz)
+            janela.show()
+            QApplication.processEvents()
+
+            # Cria curso mínimo + modelo global + participante apto simulado para acionar Abas 4 e 5
+            arq_mod = staging / "modelo.pptx"
+            prs = Presentation()
+            prs.slides.add_slide(prs.slide_layouts[6])
+            prs.save(arq_mod)
+            definir_modelo_global(arq_mod, raiz=raiz)
+            janela._atualizar_recursos_globais()
+
+            from core.config import carregar_curso_json, salvar_curso_json
+            janela.acao_novo_curso("Curso Diagnostico")
+            cfg_diag = carregar_curso_json(janela.curso_atual_pasta / "curso.json")
+            cfg_diag.carga_horaria = 10.0
+            cfg_diag.data_inicio = "01/10/2026"
+            cfg_diag.data_fim = "02/10/2026"
+            cfg_diag.data_emissao = "05/10/2026"
+            salvar_curso_json(janela.curso_atual_pasta / "curso.json", cfg_diag)
+            janela.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
+            QApplication.processEvents()
+
+            # 1. Header pill e banners sincronizados em estado ERRO
+            self.assertEqual(janela.btn_status_ambiente.property("nivel"), "ERRO")
+            self.assertIn("bloqueio", janela.btn_status_ambiente.text().lower())
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.nivel_atual, "ERRO")
+            self.assertIn("PowerPoint", janela.tab_certificados.banner_diagnostico.lbl_titulo.text())
+            self.assertFalse(janela.tab_certificados.banner_diagnostico.lbl_orientacao.isHidden())
+            self.assertEqual(janela.tab_emails.banner_diagnostico.nivel_atual, "ERRO")
+            self.assertIn("Novo Outlook", janela.tab_emails.banner_diagnostico.lbl_titulo.text())
+            janela.tabs.setCurrentIndex(3)
+            QApplication.processEvents()
+            self.assertTrue(janela.tab_certificados.banner_diagnostico.lbl_orientacao.isVisible())
+
+            # 2. Pre-flight bloqueia emissão na Aba 4 sem iniciar worker quebrado
+            df_aptos = pd.DataFrame([
+                {"Nome": "ALICE SILVA", "UORG": "SGP", "Email": "alice@anm.gov.br", "Apto_Certificado": True}
+            ])
+            janela.tab_certificados._df_relatorio = df_aptos
+            janela.tab_certificados._df_aptos = df_aptos
+
+            with patch("gui.tabs.tab_certificados.verificar_powerpoint", return_value=relatorio_erro.obter("powerpoint")), \
+                 patch("gui.tabs.tab_certificados.verificar_recursos_sistema", return_value=relatorio_erro.obter("recursos")), \
+                 patch.object(QMessageBox, "warning") as mock_warn_ppt:
+                janela.tab_certificados.acao_executar()
+                mock_warn_ppt.assert_called_once()
+                self.assertIn("PowerPoint", mock_warn_ppt.call_args[0][2])
+            self.assertIsNone(janela._worker_ativo)
+
+            # 3. Pre-flight bloqueia teste e envio em massa na Aba 5 com explicação em PT-BR
+            pasta_pdf = obter_pasta_saida_curso(janela.curso_atual_pasta) / "certificados_pdf"
+            pasta_pdf.mkdir(parents=True, exist_ok=True)
+            (pasta_pdf / "CERT_ALICE_SILVA.pdf").write_text("pdf")
+            janela.tab_emails._df_aptos = df_aptos
+            janela.tab_emails.cmb_participante_teste.clear()
+            janela.tab_emails.cmb_participante_teste.addItem(
+                "ALICE SILVA <alice@anm.gov.br>",
+                {"nome": "ALICE SILVA", "email": "alice@anm.gov.br"},
+            )
+
+            with patch(
+                "gui.tabs.tab_emails.verificar_outlook_classic",
+                return_value=(relatorio_erro.obter("outlook"), relatorio_erro.obter("conta_outlook")),
+            ), patch.object(QMessageBox, "warning") as mock_warn_out:
+                janela.tab_emails.acao_teste_outlook()
+                janela.tab_emails.acao_enviar_todos()
+                self.assertEqual(mock_warn_out.call_count, 2)
+                self.assertIn("Novo Outlook", mock_warn_out.call_args[0][2])
+            self.assertIsNone(janela._worker_ativo)
+
+            # 4. Modal de Diagnóstico: renderiza cards, executa teste COM OK e sincroniza toda a janela
+            dlg = DialogDiagnosticoAmbiente(
+                relatorio_erro,
+                raiz_dados_getter=lambda: janela.raiz_dados,
+                pasta_curso_getter=lambda: janela.curso_atual_pasta,
+                parent=janela,
+            )
+            dlg.relatorio_atualizado.connect(janela._aplicar_relatorio_ambiente)
+            dlg.show()
+            QApplication.processEvents()
+
+            self.assertIn("bloqueio", dlg.lbl_resumo_geral.text().lower())
+            dlg.acao_copiar()
+            self.assertIn("Novo Outlook", QApplication.clipboard().text())
+
+            with patch("gui.widgets.diagnostico_dialog.verificar_ambiente_completo", return_value=relatorio_ok):
+                dlg.executar_teste_com()
+                prazo = time.monotonic() + 5.0
+                while dlg._worker_com is not None and time.monotonic() < prazo:
+                    QApplication.processEvents()
+                    time.sleep(0.02)
+                QApplication.processEvents()
+
+            self.assertEqual(dlg.lbl_badge_geral.text(), "OK")
+            self.assertEqual(janela.btn_status_ambiente.property("nivel"), "OK")
+            self.assertEqual(janela.btn_status_ambiente.text(), "Ambiente: Pronto")
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.nivel_atual, "OK")
+            self.assertEqual(janela.tab_emails.banner_diagnostico.nivel_atual, "OK")
+
+            dlg.close()
 
         janela.close()
 
