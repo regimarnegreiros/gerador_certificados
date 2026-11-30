@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -32,6 +31,7 @@ from core.config import ConfigValidationError, CursoConfig, obter_configuracao
 from core.emails import enviar_email_teste, enviar_todos_emails, localizar_certificado_pdf
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
+from gui.theme import ajustar_colunas_tabela
 from gui.workers import BaseTaskWorker
 
 
@@ -67,15 +67,15 @@ class TabEmailsWidget(QWidget):
 
         linha_tst = QHBoxLayout()
         self.cmb_participante_teste = QComboBox()
-        self.cmb_participante_teste.setMinimumWidth(300)
+        self.cmb_participante_teste.setMinimumWidth(260)
 
         self.txt_email_manual = QLineEdit()
-        self.txt_email_manual.setPlaceholderText("Ou digite um e-mail alternativo de teste (opcional)")
+        self.txt_email_manual.setPlaceholderText("E-mail alternativo de teste (opcional)")
 
         self.btn_teste_outlook = QPushButton("Abrir Rascunho de Teste no Outlook")
         self.btn_teste_outlook.clicked.connect(self.acao_teste_outlook)
 
-        linha_tst.addWidget(self.cmb_participante_teste, 2)
+        linha_tst.addWidget(self.cmb_participante_teste, 3)
         linha_tst.addWidget(self.txt_email_manual, 2)
         linha_tst.addWidget(self.btn_teste_outlook)
         tst_v.addLayout(linha_tst)
@@ -110,11 +110,13 @@ class TabEmailsWidget(QWidget):
         self.tabela_envio.setAlternatingRowColors(True)
         self.tabela_envio.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabela_envio.verticalHeader().setVisible(False)
-        hdr = self.tabela_envio.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        ajustar_colunas_tabela(
+            self.tabela_envio,
+            larguras_minimas={0: 200, 1: 190, 2: 95, 3: 180},
+            col_expandir=3,
+            altura_linha=32,
+            esticar_ultima=True,
+        )
         env_v.addWidget(self.tabela_envio, 1)
 
         rodape_log = QHBoxLayout()
@@ -229,6 +231,13 @@ class TabEmailsWidget(QWidget):
         self.tabela_envio.setItem(row, 1, item_email)
         self.tabela_envio.setItem(row, 2, item_status)
         self.tabela_envio.setItem(row, 3, item_erro)
+        ajustar_colunas_tabela(
+            self.tabela_envio,
+            larguras_minimas={0: 200, 1: 190, 2: 95, 3: 180},
+            col_expandir=3,
+            altura_linha=32,
+            esticar_ultima=True,
+        )
         self.tabela_envio.scrollToBottom()
 
     def acao_teste_outlook(self) -> None:

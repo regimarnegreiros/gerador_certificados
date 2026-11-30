@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -35,6 +34,7 @@ from core.cursos_repo import (
 )
 from core.presenca import segundos_em_formato_hh_mm_ss
 from core.validator import listar_arquivos_validos
+from gui.theme import ajustar_colunas_tabela
 from gui.widgets.drop_zone import DropZoneWidget
 
 
@@ -54,21 +54,20 @@ class TabArquivosWidget(QWidget):
 
     def _construir_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(10)
 
         # 1. Áreas de Arrastar e Soltar
         card_entradas = QFrame()
         card_entradas.setProperty("class", "Card")
         ent_layout = QVBoxLayout(card_entradas)
-        ent_layout.setContentsMargins(14, 12, 14, 12)
-        ent_layout.setSpacing(10)
+        ent_layout.setContentsMargins(12, 8, 12, 8)
+        ent_layout.setSpacing(6)
 
         lbl_tit = QLabel("Arquivos de Entrada do Curso")
         lbl_tit.setProperty("class", "SectionHeader")
         lbl_sub = QLabel(
-            "Arraste os arquivos do Microsoft Teams abaixo. Ao inserir as listas de presença, "
-            "a carga horária, as datas e os horários iniciais/finais serão pré-preenchidos automaticamente."
+            "Arraste os arquivos do Teams para pré-preencher carga horária, datas e horários dos encontros."
         )
         lbl_sub.setProperty("class", "MutedText")
         lbl_sub.setWordWrap(True)
@@ -106,14 +105,21 @@ class TabArquivosWidget(QWidget):
         card_encontros = QFrame()
         card_encontros.setProperty("class", "Card")
         enc_layout = QVBoxLayout(card_encontros)
-        enc_layout.setContentsMargins(14, 12, 14, 12)
-        enc_layout.setSpacing(8)
+        enc_layout.setContentsMargins(12, 8, 12, 8)
+        enc_layout.setSpacing(6)
 
         topo_enc = QHBoxLayout()
         lbl_enc = QLabel("Encontros Detectados e Horários Individuais")
         lbl_enc.setProperty("class", "SectionHeader")
+        self.btn_recalcular = QPushButton("Recalcular pelos CSVs")
+        self.btn_recalcular.clicked.connect(self._ao_recalcular_resumos)
         topo_enc.addWidget(lbl_enc, 1)
+        topo_enc.addWidget(self.btn_recalcular)
+        enc_layout.addLayout(topo_enc)
 
+        lote_enc = QHBoxLayout()
+        lbl_lote = QLabel("Aplicar horário em lote:")
+        lbl_lote.setProperty("class", "MutedText")
         self.txt_todos_ini = QLineEdit()
         self.txt_todos_ini.setPlaceholderText("Início (ex: 08:00)")
         self.txt_todos_ini.setFixedWidth(120)
@@ -121,17 +127,15 @@ class TabArquivosWidget(QWidget):
         self.txt_todos_fim.setPlaceholderText("Fim (ex: 12:00)")
         self.txt_todos_fim.setFixedWidth(120)
 
-        self.btn_aplicar_todos = QPushButton("Aplicar horário a todos")
+        self.btn_aplicar_todos = QPushButton("Aplicar a todos")
         self.btn_aplicar_todos.clicked.connect(self._ao_aplicar_todos)
 
-        self.btn_recalcular = QPushButton("Recalcular pelos CSVs")
-        self.btn_recalcular.clicked.connect(self._ao_recalcular_resumos)
-
-        topo_enc.addWidget(self.txt_todos_ini)
-        topo_enc.addWidget(self.txt_todos_fim)
-        topo_enc.addWidget(self.btn_aplicar_todos)
-        topo_enc.addWidget(self.btn_recalcular)
-        enc_layout.addLayout(topo_enc)
+        lote_enc.addWidget(lbl_lote)
+        lote_enc.addWidget(self.txt_todos_ini)
+        lote_enc.addWidget(self.txt_todos_fim)
+        lote_enc.addWidget(self.btn_aplicar_todos)
+        lote_enc.addStretch(1)
+        enc_layout.addLayout(lote_enc)
 
         lbl_dica_h = QLabel(
             "Os horários abaixo são pré-preenchidos a partir de 'Hora de início' e 'Hora de término' da Seção 1 (Resumo). "
@@ -154,16 +158,8 @@ class TabArquivosWidget(QWidget):
         self.tabela_encontros.setAlternatingRowColors(True)
         self.tabela_encontros.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tabela_encontros.verticalHeader().setVisible(False)
+        self.tabela_encontros.setMinimumHeight(175)
         self.tabela_encontros.itemChanged.connect(self._ao_editar_celula_horario)
-
-        header = self.tabela_encontros.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
 
         enc_layout.addWidget(self.tabela_encontros, 1)
         layout.addWidget(card_encontros, 1)
@@ -242,6 +238,14 @@ class TabArquivosWidget(QWidget):
                 btn_rem.setObjectName("DangerButton")
                 btn_rem.clicked.connect(lambda _chk=False, arq_nome=enc.arquivo: self._ao_remover_presenca(arq_nome))
                 self.tabela_encontros.setCellWidget(row, 6, btn_rem)
+
+            ajustar_colunas_tabela(
+                self.tabela_encontros,
+                larguras_minimas={0: 82, 1: 150, 2: 88, 3: 90, 4: 90, 5: 82, 6: 84},
+                larguras_maximas={1: 230},
+                col_expandir=1,
+                altura_linha=34,
+            )
         finally:
             self._preenchendo_tabela = False
 

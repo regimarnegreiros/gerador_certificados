@@ -592,6 +592,35 @@ class TestGuiBase(unittest.TestCase):
 
         janela.close()
 
+    def test_tema_claro_icones_spinbox_e_largura_minima_colunas_tabela(self):
+        from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+        from gui.theme import ajustar_colunas_tabela, construir_qss_anm, _resolver_pasta_assets_gui
+
+        assets_dir = _resolver_pasta_assets_gui()
+        self.assertTrue((assets_dir / "arrow_up.png").exists())
+        self.assertTrue((assets_dir / "arrow_down.png").exists())
+
+        qss = construir_qss_anm()
+        self.assertIn("arrow_up.png", qss)
+        self.assertIn("arrow_down.png", qss)
+        self.assertIn("QScrollBar:vertical", qss)
+        self.assertIn("#ScrollAreaContent", qss)
+
+        # Tabela simulando Aba 3 com 6 encontros em janela estreita (980px): Nome não é esmagado
+        tbl = QTableWidget(1, 12)
+        tbl.setFixedWidth(700)
+        tbl.setHorizontalHeaderLabels(
+            ["Nome", "E-mail"] + [f"Encontro {i} — 2{i}/09/2026" for i in range(1, 7)] + ["Presenças", "CH Total", "% CH", "Situação"]
+        )
+        tbl.setItem(0, 0, QTableWidgetItem("JOAO PEDRO VASCONCELOS ALBUQUERQUE"))
+        tbl.setItem(0, 1, QTableWidgetItem("joao.albuquerque@anm.gov.br"))
+        mins = {0: 250, 1: 200}
+        for i in range(2, 8):
+            mins[i] = 175
+        ajustar_colunas_tabela(tbl, larguras_minimas=mins, col_expandir=0)
+        self.assertGreaterEqual(tbl.columnWidth(0), 250)
+        self.assertGreaterEqual(tbl.columnWidth(2), 175)
+
 
 if __name__ == "__main__":
     unittest.main()

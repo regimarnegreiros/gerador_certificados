@@ -1,10 +1,17 @@
 """
 Tema visual institucional da Agência Nacional de Mineração (ANM) - DIVCAM/SGP.
 Estilo QSS plano e leve (sem animações, sombras ou transparências pesadas)
-visando alto desempenho e legibilidade em estações corporativas.
+forçando esquema claro independente do tema escuro do Windows 10/11.
 """
 
-from PySide6.QtWidgets import QApplication
+from pathlib import Path
+import sys
+from typing import Dict, Optional
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QTableWidget
+import shiboken6
 
 
 COR_AZUL_MARINHO = "#071D41"
@@ -26,7 +33,26 @@ COR_ERRO = "#C62828"
 COR_ERRO_FUNDO = "#FFEBEE"
 
 
-QSS_ANM = f"""
+def _resolver_pasta_assets_gui() -> Path:
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+        candidato = base / "gui" / "assets"
+        if candidato.exists():
+            return candidato
+    return Path(__file__).resolve().parent / "assets"
+
+
+def _url_icone(nome: str) -> str:
+    caminho = _resolver_pasta_assets_gui() / nome
+    return caminho.resolve().as_posix()
+
+
+def construir_qss_anm() -> str:
+    """Gera a folha de estilo institucional com URLs resolvidas para ícones locais."""
+    seta_cima = _url_icone("arrow_up.png")
+    seta_baixo = _url_icone("arrow_down.png")
+
+    return f"""
 QWidget {{
     font-family: "Segoe UI", Arial, sans-serif;
     font-size: 10pt;
@@ -35,6 +61,28 @@ QWidget {{
 
 QMainWindow, QDialog {{
     background-color: {COR_FUNDO_GERAL};
+}}
+
+/* Menus contextuais e dicas sempre em modo claro */
+QMenu {{
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid {COR_BORDA};
+    color: {COR_TEXTO};
+    padding: 4px;
+}}
+QMenu::item {{
+    padding: 6px 18px;
+    border-radius: 3px;
+}}
+QMenu::item:selected {{
+    background-color: #E8F0FE;
+    color: {COR_AZUL_MARINHO};
+}}
+QToolTip {{
+    background-color: {COR_SUPERFICIE};
+    color: {COR_TEXTO};
+    border: 1px solid {COR_BORDA};
+    padding: 4px 6px;
 }}
 
 /* Cabeçalho institucional */
@@ -54,7 +102,7 @@ QMainWindow, QDialog {{
 
 /* Sidebar */
 #SidebarPanel {{
-    background-color: #FFFFFF;
+    background-color: {COR_SUPERFICIE};
     border-right: 1px solid {COR_BORDA};
 }}
 #SidebarSectionTitle {{
@@ -66,7 +114,7 @@ QMainWindow, QDialog {{
 
 /* Lista de cursos na sidebar */
 QListWidget#CourseList {{
-    background-color: #FFFFFF;
+    background-color: {COR_SUPERFICIE};
     border: 1px solid {COR_BORDA};
     border-radius: 4px;
     outline: none;
@@ -74,6 +122,7 @@ QListWidget#CourseList {{
 QListWidget#CourseList::item {{
     padding: 8px 10px;
     border-bottom: 1px solid #EEF2F6;
+    color: {COR_TEXTO};
 }}
 QListWidget#CourseList::item:selected {{
     background-color: #E8F0FE;
@@ -85,7 +134,18 @@ QListWidget#CourseList::item:hover:!selected {{
     background-color: #F8FAFC;
 }}
 
-/* Cards e painéis */
+/* Cards, ScrollAreas e painéis */
+QScrollArea {{
+    background-color: transparent;
+    border: none;
+}}
+QScrollArea > QWidget > QWidget, #ScrollAreaContent {{
+    background-color: {COR_FUNDO_GERAL};
+}}
+QAbstractScrollArea::corner {{
+    background-color: #F1F5F9;
+    border: none;
+}}
 QFrame.Card {{
     background-color: {COR_SUPERFICIE};
     border: 1px solid {COR_BORDA};
@@ -101,21 +161,169 @@ QLabel.MutedText {{
     font-size: 9pt;
 }}
 
+/* Barras de rolagem claras e discretas */
+QScrollBar:vertical {{
+    background-color: #F1F5F9;
+    width: 11px;
+    margin: 0px;
+    border-radius: 5px;
+}}
+QScrollBar::handle:vertical {{
+    background-color: #CBD5E1;
+    min-height: 28px;
+    margin: 2px;
+    border-radius: 4px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background-color: #94A3B8;
+}}
+QScrollBar::handle:vertical:pressed {{
+    background-color: #64748B;
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: transparent;
+    height: 0px;
+    border: none;
+}}
+
+QScrollBar:horizontal {{
+    background-color: #F1F5F9;
+    height: 11px;
+    margin: 0px;
+    border-radius: 5px;
+}}
+QScrollBar::handle:horizontal {{
+    background-color: #CBD5E1;
+    min-width: 28px;
+    margin: 2px;
+    border-radius: 4px;
+}}
+QScrollBar::handle:horizontal:hover {{
+    background-color: #94A3B8;
+}}
+QScrollBar::handle:horizontal:pressed {{
+    background-color: #64748B;
+}}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+    background: transparent;
+    width: 0px;
+    border: none;
+}}
+
 /* Inputs */
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
-    background-color: #FFFFFF;
+    background-color: {COR_SUPERFICIE};
+    color: {COR_TEXTO};
     border: 1px solid {COR_BORDA};
     border-radius: 4px;
     padding: 5px 8px;
     selection-background-color: {COR_AZUL_PRIMARIO};
+    selection-color: #FFFFFF;
+}}
+QSpinBox, QDoubleSpinBox {{
+    padding-right: 24px;
 }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
     border: 1px solid {COR_AZUL_PRIMARIO};
 }}
 
+/* Botões e setas dos SpinBox */
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 22px;
+    background-color: #F1F5F9;
+    border-left: 1px solid {COR_BORDA};
+    border-bottom: 1px solid {COR_BORDA};
+    border-top-right-radius: 3px;
+}}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover {{
+    background-color: #E2E8F0;
+}}
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed {{
+    background-color: #CBD5E1;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 22px;
+    background-color: #F1F5F9;
+    border-left: 1px solid {COR_BORDA};
+    border-bottom-right-radius: 3px;
+}}
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    background-color: #E2E8F0;
+}}
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
+    background-color: #CBD5E1;
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url("{seta_cima}");
+    width: 10px;
+    height: 10px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url("{seta_baixo}");
+    width: 10px;
+    height: 10px;
+}}
+
+/* ComboBox seta e lista suspensa */
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 24px;
+    border-left: 1px solid {COR_BORDA};
+    background-color: #F1F5F9;
+    border-top-right-radius: 3px;
+    border-bottom-right-radius: 3px;
+}}
+QComboBox::drop-down:hover {{
+    background-color: #E2E8F0;
+}}
+QComboBox::down-arrow {{
+    image: url("{seta_baixo}");
+    width: 10px;
+    height: 10px;
+}}
+QComboBox QAbstractItemView {{
+    background-color: {COR_SUPERFICIE};
+    color: {COR_TEXTO};
+    border: 1px solid {COR_BORDA};
+    selection-background-color: #E8F0FE;
+    selection-color: {COR_AZUL_MARINHO};
+    outline: none;
+}}
+
+/* RadioButtons */
+QRadioButton {{
+    spacing: 8px;
+    color: {COR_TEXTO};
+    background-color: transparent;
+}}
+QRadioButton::indicator {{
+    width: 14px;
+    height: 14px;
+    border-radius: 8px;
+    border: 1px solid #94A3B8;
+    background-color: {COR_SUPERFICIE};
+}}
+QRadioButton::indicator:hover {{
+    border-color: {COR_AZUL_PRIMARIO};
+}}
+QRadioButton::indicator:checked {{
+    width: 6px;
+    height: 6px;
+    border-radius: 8px;
+    border: 5px solid {COR_AZUL_PRIMARIO};
+    background-color: {COR_SUPERFICIE};
+}}
+
 /* Botões */
 QPushButton {{
-    background-color: #FFFFFF;
+    background-color: {COR_SUPERFICIE};
     border: 1px solid {COR_BORDA};
     border-radius: 4px;
     padding: 6px 12px;
@@ -129,6 +337,7 @@ QPushButton:hover {{
 QPushButton:disabled {{
     color: #94A3B8;
     background-color: #F8FAFC;
+    border-color: #E2E8F0;
 }}
 QPushButton#PrimaryButton {{
     background-color: {COR_AZUL_PRIMARIO};
@@ -139,11 +348,12 @@ QPushButton#PrimaryButton:hover {{
     background-color: {COR_AZUL_PRIMARIO_HOVER};
 }}
 QPushButton#PrimaryButton:disabled {{
-    background-color: #93B4E8;
-    border-color: #93B4E8;
+    background-color: #CBD5E1;
+    border-color: #CBD5E1;
+    color: #64748B;
 }}
 QPushButton#DangerButton {{
-    background-color: #FFFFFF;
+    background-color: {COR_SUPERFICIE};
     border: 1px solid #FCA5A5;
     color: {COR_ERRO};
 }}
@@ -160,7 +370,8 @@ QTabWidget::pane {{
 QTabBar::tab {{
     background-color: #E9EFF6;
     color: {COR_TEXTO_SUAVE};
-    padding: 8px 14px;
+    padding: 7px 9px;
+    font-size: 9.5pt;
     margin-right: 2px;
     border-top-left-radius: 4px;
     border-top-right-radius: 4px;
@@ -179,17 +390,18 @@ QTabBar::tab:hover:!selected {{
 
 /* Tabelas */
 QTableWidget, QTableView {{
-    background-color: #FFFFFF;
+    background-color: {COR_SUPERFICIE};
     alternate-background-color: #F8FAFC;
     border: 1px solid {COR_BORDA};
     gridline-color: #E2E8F0;
     selection-background-color: #DCE8FA;
     selection-color: {COR_AZUL_MARINHO};
+    color: {COR_TEXTO};
 }}
 QHeaderView::section {{
     background-color: {COR_AZUL_EXCEL};
     color: #FFFFFF;
-    padding: 6px 8px;
+    padding: 7px 10px;
     border: none;
     border-right: 1px solid #2C6291;
     font-weight: 600;
@@ -219,6 +431,7 @@ QProgressBar {{
     height: 18px;
     font-size: 8.5pt;
     font-weight: 600;
+    color: {COR_TEXTO};
 }}
 QProgressBar::chunk {{
     background-color: {COR_AZUL_PRIMARIO};
@@ -227,7 +440,96 @@ QProgressBar::chunk {{
 """
 
 
+QSS_ANM = construir_qss_anm()
+
+
+def _criar_paleta_clara() -> QPalette:
+    """Constroi QPalette clara explícita para impedir herança de tema escuro do Windows."""
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor(COR_FUNDO_GERAL))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor(COR_TEXTO))
+    pal.setColor(QPalette.ColorRole.Base, QColor(COR_SUPERFICIE))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#F8FAFC"))
+    pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(COR_SUPERFICIE))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor(COR_TEXTO))
+    pal.setColor(QPalette.ColorRole.Text, QColor(COR_TEXTO))
+    pal.setColor(QPalette.ColorRole.Button, QColor("#F1F5F9"))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor(COR_TEXTO))
+    pal.setColor(QPalette.ColorRole.BrightText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(COR_AZUL_PRIMARIO))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#94A3B8"))
+    return pal
+
+
 def aplicar_tema_anm(app: QApplication) -> None:
-    """Aplica o estilo plano institucional ANM/DIVCAM na aplicação Qt."""
+    """Aplica esquema claro forçado e estilo plano institucional ANM/DIVCAM na aplicação Qt."""
+    try:
+        hints = app.styleHints()
+        if hasattr(hints, "setColorScheme"):
+            hints.setColorScheme(Qt.ColorScheme.Light)
+    except Exception:
+        pass
     app.setStyle("Fusion")
-    app.setStyleSheet(QSS_ANM)
+    app.setPalette(_criar_paleta_clara())
+    app.setStyleSheet(construir_qss_anm())
+
+
+def ajustar_colunas_tabela(
+    tabela: QTableWidget,
+    larguras_minimas: Optional[Dict[int, int]] = None,
+    larguras_maximas: Optional[Dict[int, int]] = None,
+    min_padrao: int = 95,
+    col_expandir: int = 0,
+    altura_linha: int = 32,
+    esticar_ultima: bool = False,
+) -> None:
+    """
+    Ajusta colunas de QTableWidget preservando larguras mínimas legíveis (evita coluna
+    principal esmagada por Stretch em tabelas largas) e habilita rolagem horizontal suave.
+    """
+    qtd_cols = tabela.columnCount()
+    if qtd_cols <= 0:
+        return
+
+    mins = larguras_minimas or {}
+    maxs = larguras_maximas or {}
+
+    tabela.setWordWrap(False)
+    tabela.setTextElideMode(Qt.TextElideMode.ElideRight)
+    tabela.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    tabela.verticalHeader().setDefaultSectionSize(altura_linha)
+
+    hdr = tabela.horizontalHeader()
+    hdr.setStretchLastSection(esticar_ultima)
+    for c in range(qtd_cols):
+        hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+
+    tabela.resizeColumnsToContents()
+
+    total_larg = 0
+    larguras: Dict[int, int] = {}
+    for c in range(qtd_cols):
+        w = tabela.columnWidth(c) + 18
+        w = max(mins.get(c, min_padrao), w)
+        if c in maxs:
+            w = min(maxs[c], w)
+        larguras[c] = w
+        total_larg += w
+
+    def _aplicar_preenchimento_viewport() -> None:
+        if not shiboken6.isValid(tabela) or esticar_ultima:
+            return
+        larg_vp = tabela.viewport().width()
+        total_atual = sum(tabela.columnWidth(c) for c in range(tabela.columnCount()))
+        if larg_vp > total_atual and 0 <= col_expandir < tabela.columnCount():
+            tabela.setColumnWidth(col_expandir, tabela.columnWidth(col_expandir) + (larg_vp - total_atual))
+
+    for c, w in larguras.items():
+        tabela.setColumnWidth(c, w)
+
+    if not esticar_ultima:
+        if tabela.isVisible() and tabela.viewport().width() > total_larg:
+            _aplicar_preenchimento_viewport()
+        else:
+            QTimer.singleShot(0, _aplicar_preenchimento_viewport)

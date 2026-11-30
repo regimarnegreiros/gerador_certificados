@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -43,6 +42,7 @@ from core.certificados import (
 from core.config import ConfigValidationError, CursoConfig, obter_configuracao
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
+from gui.theme import ajustar_colunas_tabela
 from gui.workers import BaseTaskWorker
 
 
@@ -131,22 +131,23 @@ class TabCertificadosWidget(QWidget):
         self.tabela.setAlternatingRowColors(True)
         self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabela.verticalHeader().setVisible(False)
-        hdr = self.tabela.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for c in range(1, 6):
-            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         tab_v.addWidget(self.tabela, 1)
         layout.addWidget(card_tab, 1)
 
         # Card 3: Saídas Geradas e Exportação
         card_saida = QFrame()
         card_saida.setProperty("class", "Card")
-        sai_h = QHBoxLayout(card_saida)
-        sai_h.setContentsMargins(14, 10, 14, 10)
-        sai_h.setSpacing(8)
+        sai_v = QVBoxLayout(card_saida)
+        sai_v.setContentsMargins(14, 10, 14, 10)
+        sai_v.setSpacing(8)
 
         self.lbl_saidas = QLabel("Nenhum certificado gerado ainda.")
         self.lbl_saidas.setProperty("class", "MutedText")
+        self.lbl_saidas.setWordWrap(True)
+        sai_v.addWidget(self.lbl_saidas)
+
+        sai_h = QHBoxLayout()
+        sai_h.setSpacing(8)
 
         self.btn_abrir_pdf = QPushButton("Abrir PDF Único")
         self.btn_abrir_pdf.clicked.connect(lambda: self._abrir(self._caminho_pdf_junto))
@@ -162,12 +163,13 @@ class TabCertificadosWidget(QWidget):
         self.btn_avancar.setObjectName("PrimaryButton")
         self.btn_avancar.clicked.connect(self.avancar_solicitado.emit)
 
-        sai_h.addWidget(self.lbl_saidas, 1)
         sai_h.addWidget(self.btn_abrir_pdf)
         sai_h.addWidget(self.btn_salvar_pdf)
         sai_h.addWidget(self.btn_abrir_ppt)
         sai_h.addWidget(self.btn_salvar_ppt)
+        sai_h.addStretch(1)
         sai_h.addWidget(self.btn_avancar)
+        sai_v.addLayout(sai_h)
         layout.addWidget(card_saida)
 
     def carregar_curso(self, pasta_curso: Path, cfg: CursoConfig) -> None:
@@ -265,6 +267,15 @@ class TabCertificadosWidget(QWidget):
                         it.setForeground(QColor("#C62828"))
                         it.setBackground(QColor("#FFEBEE"))
                 self.tabela.setItem(r, c_idx, it)
+
+        ajustar_colunas_tabela(
+            self.tabela,
+            larguras_minimas={0: 210, 1: 90, 2: 180, 3: 80, 4: 80, 5: 80},
+            larguras_maximas={0: 260, 2: 210},
+            col_expandir=0,
+            altura_linha=32,
+            esticar_ultima=True,
+        )
 
     def _abrir(self, caminho: Optional[Path]) -> None:
         if caminho is not None:

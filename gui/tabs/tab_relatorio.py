@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -42,6 +41,7 @@ from core.presenca import (
 )
 from core.validator import ValidationError, validar_estrutura_curso
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
+from gui.theme import ajustar_colunas_tabela
 from gui.workers import BaseTaskWorker
 
 
@@ -90,7 +90,9 @@ class _DialogJustificativa(QDialog):
         box_ok_cancel = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        box_ok_cancel.button(QDialogButtonBox.StandardButton.Ok).setText("Aplicar e Recalcular")
+        btn_ok = box_ok_cancel.button(QDialogButtonBox.StandardButton.Ok)
+        btn_ok.setText("Aplicar e Recalcular")
+        btn_ok.setObjectName("PrimaryButton")
         box_ok_cancel.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         box_ok_cancel.accepted.connect(self._ao_confirmar)
         box_ok_cancel.rejected.connect(self.reject)
@@ -152,24 +154,28 @@ class TabRelatorioWidget(QWidget):
         lbl_t = QLabel("Apuração de Presenças e Planilha Excel")
         lbl_t.setProperty("class", "SectionHeader")
 
-        self.btn_gerar = QPushButton("Validar e Gerar Relatório de Presenças")
-        self.btn_gerar.setObjectName("PrimaryButton")
-        self.btn_gerar.clicked.connect(self.acao_gerar_relatorio)
-
         self.btn_abrir_excel = QPushButton("Abrir no Excel")
         self.btn_abrir_excel.clicked.connect(self._ao_abrir_excel)
         self.btn_salvar_copia = QPushButton("Salvar Cópia em...")
         self.btn_salvar_copia.clicked.connect(self._ao_salvar_copia)
 
         linha_acoes.addWidget(lbl_t, 1)
-        linha_acoes.addWidget(self.btn_gerar)
         linha_acoes.addWidget(self.btn_abrir_excel)
         linha_acoes.addWidget(self.btn_salvar_copia)
         top_v.addLayout(linha_acoes)
 
+        linha_res = QHBoxLayout()
         self.lbl_resumo = QLabel("Nenhum relatório gerado ainda para este curso.")
         self.lbl_resumo.setProperty("class", "MutedText")
-        top_v.addWidget(self.lbl_resumo)
+        self.lbl_resumo.setWordWrap(True)
+
+        self.btn_gerar = QPushButton("Validar e Gerar Relatório de Presenças")
+        self.btn_gerar.setObjectName("PrimaryButton")
+        self.btn_gerar.clicked.connect(self.acao_gerar_relatorio)
+
+        linha_res.addWidget(self.lbl_resumo, 1)
+        linha_res.addWidget(self.btn_gerar)
+        top_v.addLayout(linha_res)
         layout.addWidget(card_top)
 
         # Card 2: Matriz Interativa e Justificativas
@@ -183,12 +189,21 @@ class TabRelatorioWidget(QWidget):
         lbl_m = QLabel("Revisão de Presenças e Justificativas de Faltas")
         lbl_m.setProperty("class", "SectionHeader")
 
+        self.btn_justificar = QPushButton("Justificar / Editar Falta...")
+        self.btn_justificar.clicked.connect(self._ao_clicar_justificar)
+
+        topo_m.addWidget(lbl_m, 1)
+        topo_m.addWidget(self.btn_justificar)
+        mat_v.addLayout(topo_m)
+
+        filtros_m = QHBoxLayout()
         self.txt_busca = QLineEdit()
         self.txt_busca.setPlaceholderText("Buscar participante...")
-        self.txt_busca.setFixedWidth(210)
+        self.txt_busca.setMinimumWidth(220)
         self.txt_busca.textChanged.connect(self._renderizar_matriz)
 
         self.cmb_filtro = QComboBox()
+        self.cmb_filtro.setMinimumWidth(200)
         self.cmb_filtro.addItems([
             "Todos os participantes",
             "Com faltas (Ausente)",
@@ -197,14 +212,10 @@ class TabRelatorioWidget(QWidget):
         ])
         self.cmb_filtro.currentIndexChanged.connect(self._renderizar_matriz)
 
-        self.btn_justificar = QPushButton("Justificar / Editar Falta...")
-        self.btn_justificar.clicked.connect(self._ao_clicar_justificar)
-
-        topo_m.addWidget(lbl_m, 1)
-        topo_m.addWidget(self.txt_busca)
-        topo_m.addWidget(self.cmb_filtro)
-        topo_m.addWidget(self.btn_justificar)
-        mat_v.addLayout(topo_m)
+        filtros_m.addWidget(self.txt_busca, 2)
+        filtros_m.addWidget(self.cmb_filtro, 1)
+        filtros_m.addStretch(2)
+        mat_v.addLayout(filtros_m)
 
         lbl_dica = QLabel(
             "Dica: dê duplo clique em qualquer célula marcada como 'Ausente' ou 'Justificado' (ou selecione o encontro e clique em 'Justificar / Editar Falta...') "
@@ -304,12 +315,6 @@ class TabRelatorioWidget(QWidget):
         self.tabela_matriz.setHorizontalHeaderLabels(colunas)
         self.tabela_matriz.setRowCount(0)
 
-        header = self.tabela_matriz.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        for col_idx in range(2, len(colunas)):
-            header.setSectionResizeMode(col_idx, QHeaderView.ResizeMode.ResizeToContents)
-
         fonte_negrito = QFont()
         fonte_negrito.setBold(True)
         fonte_italico = QFont()
@@ -375,6 +380,22 @@ class TabRelatorioWidget(QWidget):
             self.tabela_matriz.setItem(row, base_col + 1, item_ch)
             self.tabela_matriz.setItem(row, base_col + 2, item_pct)
             self.tabela_matriz.setItem(row, base_col + 3, item_apto)
+
+        larguras_min = {0: 250, 1: 200}
+        for idx_t in range(len(titulos)):
+            larguras_min[2 + idx_t] = 175
+        base_f = 2 + len(titulos)
+        larguras_min[base_f] = 95
+        larguras_min[base_f + 1] = 95
+        larguras_min[base_f + 2] = 80
+        larguras_min[base_f + 3] = 105
+
+        ajustar_colunas_tabela(
+            self.tabela_matriz,
+            larguras_minimas=larguras_min,
+            col_expandir=0,
+            altura_linha=32,
+        )
 
     def _preparar_parametros_relatorio(self) -> Optional[Dict[str, Any]]:
         if self._pasta_curso is None:

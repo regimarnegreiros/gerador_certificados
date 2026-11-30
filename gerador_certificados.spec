@@ -13,6 +13,9 @@ datas_extras = []
 pasta_assets = diretorio_raiz / "assets"
 if pasta_assets.exists():
     datas_extras.append((str(pasta_assets), "assets"))
+pasta_gui_assets = diretorio_raiz / "gui" / "assets"
+if pasta_gui_assets.exists():
+    datas_extras.append((str(pasta_gui_assets), "gui/assets"))
 
 icone_path = pasta_assets / "anm.ico"
 icone_arg = str(icone_path) if icone_path.exists() else None

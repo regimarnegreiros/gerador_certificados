@@ -60,8 +60,9 @@ class TabConfigWidget(QWidget):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         conteudo = QWidget()
+        conteudo.setObjectName("ScrollAreaContent")
         layout = QVBoxLayout(conteudo)
-        layout.setContentsMargins(4, 4, 8, 4)
+        layout.setContentsMargins(6, 6, 8, 6)
         layout.setSpacing(12)
 
         # Card 1: Dados Gerais e Emissão
@@ -89,11 +90,13 @@ class TabConfigWidget(QWidget):
         self.spin_carga_horaria.setDecimals(2)
         self.spin_carga_horaria.setSingleStep(1.0)
         self.spin_carga_horaria.setSuffix(" h")
+        self.spin_carga_horaria.setMinimumWidth(130)
 
         self.spin_custo_total = QDoubleSpinBox()
         self.spin_custo_total.setRange(0.0, 99999999.99)
         self.spin_custo_total.setDecimals(2)
         self.spin_custo_total.setPrefix("R$ ")
+        self.spin_custo_total.setMinimumWidth(145)
 
         datas_row = QHBoxLayout()
         self.txt_data_inicio = QLineEdit()
@@ -141,14 +144,17 @@ class TabConfigWidget(QWidget):
         self.spin_pct_carga = QSpinBox()
         self.spin_pct_carga.setRange(0, 100)
         self.spin_pct_carga.setSuffix("%")
+        self.spin_pct_carga.setMinimumWidth(100)
 
         self.spin_pct_encontros = QSpinBox()
         self.spin_pct_encontros.setRange(0, 100)
         self.spin_pct_encontros.setSuffix("%")
+        self.spin_pct_encontros.setMinimumWidth(100)
 
         self.spin_tempo_min = QSpinBox()
         self.spin_tempo_min.setRange(0, 600)
         self.spin_tempo_min.setSuffix(" min")
+        self.spin_tempo_min.setMinimumWidth(115)
 
         criterios_row.addWidget(QLabel("Carga mínima:"))
         criterios_row.addWidget(self.spin_pct_carga)

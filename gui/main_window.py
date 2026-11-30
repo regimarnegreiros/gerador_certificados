@@ -60,8 +60,8 @@ class MainWindow(QMainWindow):
         self._aba_anterior_idx: int = 0
 
         self.setWindowTitle("Gerador de Certificados — ANM (DIVCAM / SGP)")
-        self.resize(1180, 740)
-        self.setMinimumSize(980, 640)
+        self.resize(1220, 780)
+        self.setMinimumSize(1040, 680)
 
         self._construir_ui()
         self._atualizar_recursos_globais()
