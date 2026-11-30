@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.app_paths import obter_pasta_entrada_curso
-from core.config import CursoConfig
+from core.config import CursoConfig, format_time_str, parse_time
 from core.cursos_repo import (
     aplicar_horario_para_todos_encontros,
     atualizar_horario_encontro,
@@ -34,8 +35,27 @@ from core.cursos_repo import (
 )
 from core.presenca import segundos_em_formato_hh_mm_ss
 from core.validator import listar_arquivos_validos
-from gui.theme import ajustar_colunas_tabela
+from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo
 from gui.widgets.drop_zone import DropZoneWidget
+
+
+class _HorarioItemDelegate(QStyledItemDelegate):
+    """Permite digitação livre e normaliza automaticamente para HH:MM ao confirmar célula."""
+
+    def createEditor(self, parent, option, index):
+        editor = QLineEdit(parent)
+        editor.setPlaceholderText("Ex: 8, 830 ou 08:30")
+        editor.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        return editor
+
+    def setModelData(self, editor, model, index):
+        texto = editor.text().strip() if isinstance(editor, QLineEdit) else ""
+        if texto:
+            try:
+                texto = format_time_str(parse_time(texto))
+            except Exception:
+                pass
+        model.setData(index, texto, Qt.ItemDataRole.EditRole)
 
 
 class TabArquivosWidget(QWidget):
@@ -121,11 +141,15 @@ class TabArquivosWidget(QWidget):
         lbl_lote = QLabel("Aplicar horário em lote:")
         lbl_lote.setProperty("class", "MutedText")
         self.txt_todos_ini = QLineEdit()
-        self.txt_todos_ini.setPlaceholderText("Início (ex: 08:00)")
-        self.txt_todos_ini.setFixedWidth(120)
+        self.txt_todos_ini.setPlaceholderText("Ex: 8 ou 08:00")
+        self.txt_todos_ini.setFixedWidth(145)
+        self.txt_todos_ini.editingFinished.connect(lambda: self._normalizar_campo_lote(self.txt_todos_ini))
+        self.txt_todos_ini.textChanged.connect(lambda _t: aplicar_estado_validacao_campo(self.txt_todos_ini, ""))
         self.txt_todos_fim = QLineEdit()
-        self.txt_todos_fim.setPlaceholderText("Fim (ex: 12:00)")
-        self.txt_todos_fim.setFixedWidth(120)
+        self.txt_todos_fim.setPlaceholderText("Ex: 12 ou 12:00")
+        self.txt_todos_fim.setFixedWidth(145)
+        self.txt_todos_fim.editingFinished.connect(lambda: self._normalizar_campo_lote(self.txt_todos_fim))
+        self.txt_todos_fim.textChanged.connect(lambda _t: aplicar_estado_validacao_campo(self.txt_todos_fim, ""))
 
         self.btn_aplicar_todos = QPushButton("Aplicar a todos")
         self.btn_aplicar_todos.clicked.connect(self._ao_aplicar_todos)
@@ -138,8 +162,8 @@ class TabArquivosWidget(QWidget):
         enc_layout.addLayout(lote_enc)
 
         lbl_dica_h = QLabel(
-            "Os horários abaixo são pré-preenchidos a partir de 'Hora de início' e 'Hora de término' da Seção 1 (Resumo). "
-            "Clique diretamente nas células de horário (HH:MM) para ajustar encontros em turnos diferentes."
+            "Os horários vêm pré-preenchidos da Seção 1 (Resumo). "
+            "Clique nas células para editar digitando livremente (ex: 8, 830, 8h30 ou 08:30) — o formato HH:MM é ajustado automaticamente."
         )
         lbl_dica_h.setProperty("class", "MutedText")
         lbl_dica_h.setWordWrap(True)
@@ -159,6 +183,9 @@ class TabArquivosWidget(QWidget):
         self.tabela_encontros.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tabela_encontros.verticalHeader().setVisible(False)
         self.tabela_encontros.setMinimumHeight(175)
+        delegate_horario = _HorarioItemDelegate(self.tabela_encontros)
+        self.tabela_encontros.setItemDelegateForColumn(4, delegate_horario)
+        self.tabela_encontros.setItemDelegateForColumn(5, delegate_horario)
         self.tabela_encontros.itemChanged.connect(self._ao_editar_celula_horario)
 
         enc_layout.addWidget(self.tabela_encontros, 1)
@@ -336,9 +363,22 @@ class TabArquivosWidget(QWidget):
             finally:
                 self._preenchendo_tabela = False
 
+    def _normalizar_campo_lote(self, campo: QLineEdit) -> None:
+        texto = campo.text().strip()
+        if not texto:
+            aplicar_estado_validacao_campo(campo, "")
+            return
+        try:
+            campo.setText(format_time_str(parse_time(texto)))
+            aplicar_estado_validacao_campo(campo, "")
+        except Exception as exc:
+            aplicar_estado_validacao_campo(campo, "invalid", str(exc))
+
     def _ao_aplicar_todos(self) -> None:
         if self._pasta_curso is None:
             return
+        self._normalizar_campo_lote(self.txt_todos_ini)
+        self._normalizar_campo_lote(self.txt_todos_fim)
         h_ini = self.txt_todos_ini.text().strip()
         h_fim = self.txt_todos_fim.text().strip()
         try:

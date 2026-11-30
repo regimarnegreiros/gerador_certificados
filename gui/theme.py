@@ -228,6 +228,71 @@ QSpinBox, QDoubleSpinBox {{
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
     border: 1px solid {COR_AZUL_PRIMARIO};
 }}
+QLineEdit[invalid="true"], QPlainTextEdit[invalid="true"], QSpinBox[invalid="true"], QDoubleSpinBox[invalid="true"] {{
+    border: 1.5px solid {COR_ERRO};
+    background-color: #FFF5F5;
+}}
+QLineEdit[warning="true"], QPlainTextEdit[warning="true"], QSpinBox[warning="true"], QDoubleSpinBox[warning="true"] {{
+    border: 1.5px solid {COR_AMBAR_ANM};
+    background-color: #FFFBEB;
+}}
+
+/* Botão de calendário e popup QCalendarWidget */
+QToolButton#CalendarButton {{
+    background-color: #F1F5F9;
+    border: 1px solid {COR_BORDA};
+    border-radius: 4px;
+    padding: 4px;
+}}
+QToolButton#CalendarButton:hover {{
+    background-color: #E2E8F0;
+    border-color: #B6C4D4;
+}}
+QFrame#CalendarPopup {{
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid #94A3B8;
+    border-radius: 6px;
+}}
+QCalendarWidget QWidget {{
+    alternate-background-color: #F8FAFC;
+    background-color: {COR_SUPERFICIE};
+    color: {COR_TEXTO};
+}}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{
+    background-color: {COR_AZUL_MARINHO};
+    padding: 4px;
+}}
+QCalendarWidget QToolButton {{
+    color: #FFFFFF;
+    background-color: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-weight: 600;
+}}
+QCalendarWidget QToolButton:hover {{
+    background-color: #1F4E78;
+}}
+QCalendarWidget QToolButton::menu-indicator {{
+    image: none;
+}}
+QCalendarWidget QSpinBox {{
+    color: #FFFFFF;
+    background-color: #1F4E78;
+    border: 1px solid #3B6E9C;
+    border-radius: 3px;
+    padding: 2px 6px;
+}}
+QCalendarWidget QAbstractItemView:enabled {{
+    background-color: {COR_SUPERFICIE};
+    color: {COR_TEXTO};
+    selection-background-color: {COR_AZUL_PRIMARIO};
+    selection-color: #FFFFFF;
+    outline: none;
+}}
+QCalendarWidget QAbstractItemView:disabled {{
+    color: #94A3B8;
+}}
 
 /* Botões e setas dos SpinBox */
 QSpinBox::up-button, QDoubleSpinBox::up-button {{
@@ -533,3 +598,15 @@ def ajustar_colunas_tabela(
             _aplicar_preenchimento_viewport()
         else:
             QTimer.singleShot(0, _aplicar_preenchimento_viewport)
+
+
+def aplicar_estado_validacao_campo(widget, estado: str, mensagem: str = "") -> None:
+    """
+    Aplica destaque visual de validação ('invalid', 'warning' ou '') via QSS
+    em campos de entrada e atualiza o tooltip explicativo.
+    """
+    widget.setProperty("invalid", "true" if estado == "invalid" else "false")
+    widget.setProperty("warning", "true" if estado == "warning" else "false")
+    widget.setToolTip(mensagem or "")
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)

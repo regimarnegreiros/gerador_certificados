@@ -621,6 +621,106 @@ class TestGuiBase(unittest.TestCase):
         self.assertGreaterEqual(tbl.columnWidth(0), 250)
         self.assertGreaterEqual(tbl.columnWidth(2), 175)
 
+    def test_melhorias_horarios_flexiveis_calendario_validacao_e_corpo_expansivel(self):
+        from datetime import time as dt_time
+        from PySide6.QtCore import QDate
+        from core.config import normalizar_data_flexivel, parse_time
+        from core.cursos_repo import obter_curso
+
+        # 1. Parsing flexível de horários e datas
+        self.assertEqual(parse_time("8"), dt_time(8, 0))
+        self.assertEqual(parse_time("14"), dt_time(14, 0))
+        self.assertEqual(parse_time("830"), dt_time(8, 30))
+        self.assertEqual(parse_time("0830"), dt_time(8, 30))
+        self.assertEqual(parse_time("8h30"), dt_time(8, 30))
+        self.assertEqual(parse_time("18h"), dt_time(18, 0))
+        self.assertEqual(parse_time("14.45"), dt_time(14, 45))
+        self.assertEqual(parse_time("8 AM"), dt_time(8, 0))
+        self.assertEqual(parse_time("2 PM"), dt_time(14, 0))
+        for inv in ("25:00", "08:60", "9999", "abc", ""):
+            with self.assertRaises(ValueError):
+                parse_time(inv)
+
+        self.assertEqual(normalizar_data_flexivel("21092026"), "21/09/2026")
+        self.assertEqual(normalizar_data_flexivel("21/9/26"), "21/09/2026")
+        self.assertEqual(normalizar_data_flexivel("2026-09-21"), "21/09/2026")
+        self.assertEqual(normalizar_data_flexivel(""), "")
+        with self.assertRaises(ValueError):
+            normalizar_data_flexivel("32/13/2026")
+
+        raiz = self.temp_dir / "raiz_ux"
+        staging = self.temp_dir / "staging_ux"
+        staging.mkdir()
+        arq_d1 = staging / "dia_1.csv"
+        arq_d1.write_text(
+            "1. Resumo\n"
+            "Hora de início\t9/21/26, 8:00:00 AM\n"
+            "Hora de término\t9/21/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\nNome\tEmail\tDuração da Reunião\n",
+            encoding="utf-16",
+        )
+
+        janela = MainWindow(raiz_dados=raiz)
+        id_curso = janela.acao_novo_curso("Curso Melhorias UX")
+        janela.tab_arquivos._ao_importar_presencas([str(arq_d1)])
+
+        # 2. Aba 1: campos em lote e tabela formatam horários naturais automaticamente
+        janela.tab_arquivos.txt_todos_ini.setText("830")
+        janela.tab_arquivos._normalizar_campo_lote(janela.tab_arquivos.txt_todos_ini)
+        janela.tab_arquivos.txt_todos_fim.setText("12h")
+        janela.tab_arquivos._normalizar_campo_lote(janela.tab_arquivos.txt_todos_fim)
+        self.assertEqual(janela.tab_arquivos.txt_todos_ini.text(), "08:30")
+        self.assertEqual(janela.tab_arquivos.txt_todos_fim.text(), "12:00")
+
+        tbl = janela.tab_arquivos.tabela_encontros
+        tbl.item(0, 4).setText("9")
+        tbl.item(0, 5).setText("1730")
+        self.assertEqual(tbl.item(0, 4).text(), "09:00")
+        self.assertEqual(tbl.item(0, 5).text(), "17:30")
+        _, cfg_h = obter_curso(id_curso, raiz=raiz)
+        self.assertEqual(cfg_h.encontros[0].horario_inicio, "09:00")
+        self.assertEqual(cfg_h.encontros[0].horario_fim, "17:30")
+
+        # 3. Aba 2: calendário popup, digitação flexível de data e validação em tempo real
+        janela.tabs.setCurrentIndex(1)
+        janela.show()
+        self.app.processEvents()
+
+        janela.tab_config.txt_data_inicio.abrir_calendario()
+        self.assertIsNotNone(janela.tab_config.txt_data_inicio._popup)
+        self.assertTrue(janela.tab_config.txt_data_inicio._popup.isVisible())
+        janela.tab_config.txt_data_inicio._ao_selecionar_no_calendario(QDate(2026, 9, 20))
+        self.assertEqual(janela.tab_config.txt_data_inicio.text(), "20/09/2026")
+
+        # Data Fim anterior a Data Início deve marcar erro visual em tempo real
+        janela.tab_config.txt_data_fim.setText("15/09/2026")
+        self.app.processEvents()
+        self.assertEqual(janela.tab_config.txt_data_fim.line_edit.property("invalid"), "true")
+        self.assertIn("anterior", janela.tab_config.lbl_validacao_gerais.text().lower())
+
+        # Corrigindo via formato compacto e limpando via botão do calendário
+        janela.tab_config.txt_data_fim.setText("25092026")
+        janela.tab_config.txt_data_fim._ao_finalizar_edicao()
+        self.assertEqual(janela.tab_config.txt_data_fim.text(), "25/09/2026")
+        self.assertEqual(janela.tab_config.txt_data_fim.line_edit.property("invalid"), "false")
+        self.assertIn("válidos", janela.tab_config.lbl_validacao_gerais.text().lower())
+
+        janela.tab_config.txt_data_fim.abrir_calendario()
+        janela.tab_config.txt_data_fim._ao_limpar_data()
+        self.assertEqual(janela.tab_config.txt_data_fim.text(), "")
+
+        # 4. Corpo do e-mail cresce dinamicamente com o tamanho do texto
+        h_inicial = janela.tab_config.txt_corpo_email.height()
+        texto_longo = "\n".join([f"Linha complementar {i} sobre o certificado do curso." for i in range(1, 25)])
+        janela.tab_config.txt_corpo_email.setPlainText(texto_longo)
+        self.app.processEvents()
+        h_expandido = janela.tab_config.txt_corpo_email.height()
+        self.assertGreater(h_expandido, h_inicial + 150)
+
+        janela.close()
+
 
 if __name__ == "__main__":
     unittest.main()

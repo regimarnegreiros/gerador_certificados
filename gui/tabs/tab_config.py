@@ -3,8 +3,9 @@ Aba 2: Revisão e edição das variáveis pré-preenchidas do curso,
 critérios de aprovação, e-mails ignorados e mensagem do e-mail.
 """
 
+import math
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -29,11 +30,50 @@ from core.config import (
     CursoConfig,
     DEFAULT_ASSUNTO_EMAIL,
     DEFAULT_LOCAL_EMISSAO,
+    normalizar_data_flexivel,
     normalizar_lista_emails,
+    parse_date,
     validar_curso_config,
 )
 from core.cursos_repo import salvar_curso, sincronizar_encontros_e_autopreencher
 from core.emails import criar_corpo_email
+from gui.theme import aplicar_estado_validacao_campo
+from gui.widgets.date_input import CampoDataWidget
+
+
+class _CorpoEmailAutoEdit(QPlainTextEdit):
+    """Editor que expande automaticamente em altura conforme o tamanho do texto."""
+
+    def __init__(self, altura_minima: int = 165, parent=None):
+        super().__init__(parent)
+        self._altura_minima = altura_minima
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.textChanged.connect(self.ajustar_altura)
+        self.document().documentLayout().documentSizeChanged.connect(lambda _s: self.ajustar_altura())
+        self.ajustar_altura()
+
+    def ajustar_altura(self) -> None:
+        doc = self.document()
+        doc_layout = doc.documentLayout()
+        altura_blocos = 0.0
+        bloco = doc.begin()
+        while bloco.isValid():
+            altura_blocos += float(doc_layout.blockBoundingRect(bloco).height())
+            bloco = bloco.next()
+        if altura_blocos <= 0.0:
+            qtd_linhas = max(1.0, float(doc.size().height()))
+            altura_blocos = qtd_linhas * float(self.fontMetrics().lineSpacing())
+        margens = self.contentsMargins()
+        doc_margin = float(doc.documentMargin()) * 2.0
+        altura = int(math.ceil(altura_blocos + doc_margin + margens.top() + margens.bottom() + 24))
+        nova_h = max(self._altura_minima, altura)
+        if self.height() != nova_h or self.minimumHeight() != nova_h:
+            self.setFixedHeight(nova_h)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.ajustar_altura()
 
 
 class TabConfigWidget(QWidget):
@@ -99,18 +139,21 @@ class TabConfigWidget(QWidget):
         self.spin_custo_total.setMinimumWidth(145)
 
         datas_row = QHBoxLayout()
-        self.txt_data_inicio = QLineEdit()
-        self.txt_data_inicio.setPlaceholderText("DD/MM/AAAA")
-        self.txt_data_fim = QLineEdit()
-        self.txt_data_fim.setPlaceholderText("DD/MM/AAAA (ou vazio se 1 dia)")
-        self.txt_data_emissao = QLineEdit()
-        self.txt_data_emissao.setPlaceholderText("DD/MM/AAAA")
+        self.txt_data_inicio = CampoDataWidget("DD/MM/AAAA", permitir_vazio=False)
+        self.txt_data_fim = CampoDataWidget("DD/MM/AAAA (1 dia se vazio)", permitir_vazio=True)
+        self.txt_data_emissao = CampoDataWidget("DD/MM/AAAA", permitir_vazio=False)
+
+        self.txt_data_fim.definir_fallback_data(self.txt_data_inicio.text)
+        self.txt_data_emissao.definir_fallback_data(
+            lambda: self.txt_data_fim.text().strip() or self.txt_data_inicio.text().strip()
+        )
+
         datas_row.addWidget(QLabel("Início:"))
-        datas_row.addWidget(self.txt_data_inicio)
+        datas_row.addWidget(self.txt_data_inicio, 1)
         datas_row.addWidget(QLabel("Fim:"))
-        datas_row.addWidget(self.txt_data_fim)
+        datas_row.addWidget(self.txt_data_fim, 1)
         datas_row.addWidget(QLabel("Emissão:"))
-        datas_row.addWidget(self.txt_data_emissao)
+        datas_row.addWidget(self.txt_data_emissao, 1)
 
         self.txt_local_emissao = QLineEdit()
 
@@ -124,9 +167,24 @@ class TabConfigWidget(QWidget):
         linha_ch_custo.addStretch(1)
         form_g.addRow("Carga horária total:", linha_ch_custo)
 
-        form_g.addRow("Datas (DD/MM/AAAA):", datas_row)
+        form_g.addRow("Datas (digite ou calendário):", datas_row)
         form_g.addRow("Local de emissão:", self.txt_local_emissao)
         gerais_v.addLayout(form_g)
+
+        self.lbl_validacao_gerais = QLabel("")
+        self.lbl_validacao_gerais.setWordWrap(True)
+        gerais_v.addWidget(self.lbl_validacao_gerais)
+
+        for sinal_campo in (
+            self.txt_nome_curso.textChanged,
+            self.spin_carga_horaria.valueChanged,
+            self.txt_data_inicio.textChanged,
+            self.txt_data_fim.textChanged,
+            self.txt_data_emissao.textChanged,
+            self.txt_local_emissao.textChanged,
+        ):
+            sinal_campo.connect(self._atualizar_validacao_campos)
+
         layout.addWidget(card_gerais)
 
         # Card 2: Critérios e E-mails Ignorados
@@ -200,8 +258,8 @@ class TabConfigWidget(QWidget):
 
         form_em = QFormLayout()
         self.txt_assunto_email = QLineEdit()
-        self.txt_corpo_email = QPlainTextEdit()
-        self.txt_corpo_email.setMinimumHeight(145)
+        self.txt_corpo_email = _CorpoEmailAutoEdit(altura_minima=165)
+        self.txt_corpo_email.textChanged.connect(self._atualizar_validacao_campos)
         form_em.addRow("Assunto:", self.txt_assunto_email)
         form_em.addRow("Corpo:", self.txt_corpo_email)
         em_v.addLayout(form_em)
@@ -251,6 +309,99 @@ class TabConfigWidget(QWidget):
             "data_fim": cfg.data_fim.strip(),
             "data_emissao": cfg.data_emissao.strip(),
         }
+        self.txt_corpo_email.ajustar_altura()
+        self._atualizar_validacao_campos()
+
+    def _atualizar_validacao_campos(self, *_args) -> None:
+        """Verifica em tempo real os campos de Dados Gerais e Emissão e destaca pendências."""
+        erros: List[str] = []
+        avisos: List[str] = []
+        tem_encontros = bool(self._cfg and self._cfg.encontros)
+
+        nome = self.txt_nome_curso.text().strip()
+        if not nome:
+            aplicar_estado_validacao_campo(self.txt_nome_curso, "invalid", "Nome oficial do curso é obrigatório.")
+            erros.append("Nome do curso obrigatório")
+        else:
+            aplicar_estado_validacao_campo(self.txt_nome_curso, "")
+
+        ch = float(self.spin_carga_horaria.value())
+        if ch <= 0.0:
+            est_ch = "invalid" if tem_encontros else "warning"
+            aplicar_estado_validacao_campo(self.spin_carga_horaria, est_ch, "Informe uma carga horária maior que zero.")
+            (erros if tem_encontros else avisos).append("Carga horária > 0 h")
+        else:
+            aplicar_estado_validacao_campo(self.spin_carga_horaria, "")
+
+        dt_ini = None
+        s_ini = self.txt_data_inicio.text().strip()
+        if not s_ini:
+            est_ini = "invalid" if tem_encontros else "warning"
+            self.txt_data_inicio.definir_estado_validacao(est_ini, "Informe a data de início (DD/MM/AAAA).")
+            (erros if tem_encontros else avisos).append("Data de início")
+        else:
+            try:
+                dt_ini = parse_date(normalizar_data_flexivel(s_ini))
+                self.txt_data_inicio.definir_estado_validacao("")
+            except Exception:
+                self.txt_data_inicio.definir_estado_validacao("invalid", "Data de início inválida. Use DD/MM/AAAA.")
+                erros.append("Data de início inválida")
+
+        s_fim = self.txt_data_fim.text().strip()
+        if not s_fim:
+            self.txt_data_fim.definir_estado_validacao("")
+        else:
+            try:
+                dt_fim = parse_date(normalizar_data_flexivel(s_fim))
+                if dt_ini is not None and dt_fim < dt_ini:
+                    self.txt_data_fim.definir_estado_validacao(
+                        "invalid",
+                        f"Data de término ({s_fim}) não pode ser anterior à Data de início ({s_ini}).",
+                    )
+                    erros.append("Data de término anterior à Data de início")
+                else:
+                    self.txt_data_fim.definir_estado_validacao("")
+            except Exception:
+                self.txt_data_fim.definir_estado_validacao("invalid", "Data de término inválida. Use DD/MM/AAAA ou deixe vazio.")
+                erros.append("Data de término inválida")
+
+        s_emi = self.txt_data_emissao.text().strip()
+        if not s_emi:
+            est_emi = "invalid" if tem_encontros else "warning"
+            self.txt_data_emissao.definir_estado_validacao(est_emi, "Informe a data de emissão (DD/MM/AAAA).")
+            (erros if tem_encontros else avisos).append("Data de emissão")
+        else:
+            try:
+                parse_date(normalizar_data_flexivel(s_emi))
+                self.txt_data_emissao.definir_estado_validacao("")
+            except Exception:
+                self.txt_data_emissao.definir_estado_validacao("invalid", "Data de emissão inválida. Use DD/MM/AAAA.")
+                erros.append("Data de emissão inválida")
+
+        if not self.txt_local_emissao.text().strip():
+            aplicar_estado_validacao_campo(
+                self.txt_local_emissao,
+                "warning",
+                f"Se ficar em branco, será usado o padrão '{DEFAULT_LOCAL_EMISSAO}'.",
+            )
+        else:
+            aplicar_estado_validacao_campo(self.txt_local_emissao, "")
+
+        if not self.txt_corpo_email.toPlainText().strip():
+            aplicar_estado_validacao_campo(self.txt_corpo_email, "invalid", "O corpo do e-mail não pode ficar vazio.")
+            erros.append("Corpo do e-mail vazio")
+        else:
+            aplicar_estado_validacao_campo(self.txt_corpo_email, "")
+
+        if erros:
+            self.lbl_validacao_gerais.setStyleSheet("color: #C62828; font-size: 9pt; font-weight: 600;")
+            self.lbl_validacao_gerais.setText("Corrija: " + " | ".join(erros))
+        elif avisos:
+            self.lbl_validacao_gerais.setStyleSheet("color: #B45309; font-size: 9pt;")
+            self.lbl_validacao_gerais.setText("Pendente (preenchido ao importar presenças ou manualmente): " + ", ".join(avisos))
+        else:
+            self.lbl_validacao_gerais.setStyleSheet("color: #168821; font-size: 9pt; font-weight: 600;")
+            self.lbl_validacao_gerais.setText("✓ Dados gerais e datas válidos.")
 
     def _inserir_marcador(self, marcador: str) -> None:
         self.txt_corpo_email.insertPlainText(marcador)
@@ -293,13 +444,23 @@ class TabConfigWidget(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "Erro ao recalcular", str(exc))
 
+    @staticmethod
+    def _normalizar_data_se_valida(valor: str) -> str:
+        limpo = valor.strip()
+        if not limpo:
+            return ""
+        try:
+            return normalizar_data_flexivel(limpo)
+        except Exception:
+            return limpo
+
     def _construir_config_do_formulario(self) -> CursoConfig:
         base = CursoConfig.from_dict(self._cfg.to_dict()) if self._cfg is not None else CursoConfig()
 
         ch_val = round(float(self.spin_carga_horaria.value()), 2)
-        d_ini = self.txt_data_inicio.text().strip()
-        d_fim = self.txt_data_fim.text().strip()
-        d_emi = self.txt_data_emissao.text().strip()
+        d_ini = self._normalizar_data_se_valida(self.txt_data_inicio.text())
+        d_fim = self._normalizar_data_se_valida(self.txt_data_fim.text())
+        d_emi = self._normalizar_data_se_valida(self.txt_data_emissao.text())
 
         editados = set(base.campos_editados_manualmente)
         if abs(ch_val - float(self._valores_carregados.get("carga_horaria", 0.0))) > 1e-6:

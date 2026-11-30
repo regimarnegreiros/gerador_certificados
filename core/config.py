@@ -43,23 +43,103 @@ def parse_date(date_str: str) -> datetime:
     return datetime.strptime(clean, "%d/%m/%Y")
 
 
+def normalizar_data_flexivel(date_str: str) -> str:
+    """
+    Normaliza entradas comuns de data ('21/9/26', '21092026', '210926', '21-09-2026',
+    '2026-09-21') para o padrão oficial 'DD/MM/AAAA'.
+    """
+    clean = str(date_str or "").strip()
+    if not clean:
+        return ""
+
+    if re.fullmatch(r"\d{8}", clean):
+        dt = datetime.strptime(clean, "%d%m%Y")
+        return dt.strftime("%d/%m/%Y")
+
+    if re.fullmatch(r"\d{6}", clean):
+        dt = datetime.strptime(clean, "%d%m%y")
+        return dt.strftime("%d/%m/%Y")
+
+    m_iso = re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", clean)
+    if m_iso:
+        ano, mes, dia = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        return datetime(ano, mes, dia).strftime("%d/%m/%Y")
+
+    m_br = re.fullmatch(r"(\d{1,2})[/\-.\s](\d{1,2})[/\-.\s](\d{2}|\d{4})", clean)
+    if m_br:
+        dia, mes = int(m_br.group(1)), int(m_br.group(2))
+        ano_str = m_br.group(3)
+        ano = int(ano_str)
+        if len(ano_str) == 2:
+            ano += 2000 if ano < 80 else 1900
+        return datetime(ano, mes, dia).strftime("%d/%m/%Y")
+
+    raise ValueError(f"Data inválida: '{date_str}'. Use DD/MM/AAAA.")
+
+
 def parse_time(time_str: str) -> time:
-    """Valida e converte string de horário ('HH:MM', 'HH:MM:SS' ou 12h 'AM/PM') para datetime.time."""
-    clean = str(time_str).strip()
-    m = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?$", clean, re.IGNORECASE)
-    if not m:
-        raise ValueError(f"Horário inválido: '{time_str}'. Use o formato HH:MM (ex: 08:00).")
-    h, mi, s = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
-    ampm = m.group(4)
+    """
+    Converte horário em formatos variados ('08:00', '8', '830', '8h30', '14.30',
+    '8:05:30', '2:15 PM') para datetime.time.
+    """
+    clean = str(time_str or "").strip()
+    if not clean:
+        raise ValueError("Horário vazio.")
+
+    # Extrai sufixo AM/PM opcional
+    ampm = None
+    m_ampm = re.match(r"^(.*?)\s*(AM|PM)$", clean, re.IGNORECASE)
+    if m_ampm:
+        clean_base = m_ampm.group(1).strip()
+        ampm = m_ampm.group(2).upper()
+    else:
+        clean_base = clean
+
+    h = mi = s = 0
+    encontrou = False
+
+    # Formato '8h30', '08h05', '14h', '8 h 30 m'
+    m_h = re.fullmatch(r"(\d{1,2})\s*h(?:\s*(\d{2})\s*m?)?", clean_base, re.IGNORECASE)
+    if m_h:
+        h = int(m_h.group(1))
+        mi = int(m_h.group(2) or 0)
+        encontrou = True
+    else:
+        # Formatos com separador explícito: '08:30', '8.30', '14,30', '8 30', '8:05:30'
+        m_sep = re.fullmatch(r"(\d{1,2})\s*[:.;,\s]\s*(\d{2})(?:\s*[:.;,\s]\s*(\d{2}))?", clean_base)
+        if m_sep:
+            h = int(m_sep.group(1))
+            mi = int(m_sep.group(2))
+            s = int(m_sep.group(3) or 0)
+            encontrou = True
+        elif re.fullmatch(r"\d{1,6}", clean_base):
+            tam = len(clean_base)
+            if tam in (1, 2):
+                h, mi = int(clean_base), 0
+                encontrou = True
+            elif tam == 3:
+                h, mi = int(clean_base[0]), int(clean_base[1:3])
+                encontrou = True
+            elif tam == 4:
+                h, mi = int(clean_base[0:2]), int(clean_base[2:4])
+                encontrou = True
+            elif tam == 6:
+                h, mi, s = int(clean_base[0:2]), int(clean_base[2:4]), int(clean_base[4:6])
+                encontrou = True
+
+    if not encontrou:
+        raise ValueError(f"Horário inválido: '{time_str}'. Use formatos como 08:00, 8, 830 ou 8h30.")
+
     if ampm:
         if not (1 <= h <= 12):
             raise ValueError(f"Hora inválida no formato 12h: '{time_str}'.")
-        if ampm.upper() == "AM" and h == 12:
+        if ampm == "AM" and h == 12:
             h = 0
-        elif ampm.upper() == "PM" and h < 12:
+        elif ampm == "PM" and h < 12:
             h += 12
     elif not (0 <= h <= 23):
         raise ValueError(f"Hora inválida: '{time_str}'.")
+
     if not (0 <= mi <= 59) or not (0 <= s <= 59):
         raise ValueError(f"Minutos ou segundos inválidos: '{time_str}'.")
     return time(h, mi, s)
