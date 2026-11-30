@@ -501,9 +501,14 @@ def _inspecionar_sessao_outlook(outlook: Any) -> Dict[str, Any]:
     }
 
 
-def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagnostico, StatusItemDiagnostico]:
+def verificar_outlook_classic(
+    testar_com: bool = False,
+    para_envio: bool = False,
+) -> Tuple[StatusItemDiagnostico, StatusItemDiagnostico]:
     """
-    Verifica instalação do Microsoft Outlook Clássico (vs. Novo Outlook) e estado de login/conta.
+    Verifica instalação do Microsoft Outlook Clássico e estado de login/conta.
+    - testar_com=False e para_envio=False (checagem passiva): não exige Outlook aberto nem exibe alertas
+      constantes; a conexão automática e verificação da conta ocorrem no envio ou no teste COM.
     Retorna tupla (item_aplicativo, item_conta_login).
     """
     progid_ok = _progid_registrado("Outlook.Application")
@@ -513,74 +518,35 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
     proc_classic = "outlook.exe" in processos
     proc_novo = "olk.exe" in processos
     perfis_mapi = _listar_perfis_mapi_outlook()
+    checar_conta_agora = testar_com or para_envio
 
-    # 1. Caso crítico: Novo Outlook ativo e Outlook Clássico ainda fechado
-    if (novo_outlook_reg or proc_novo) and not proc_classic:
-        classico_presente = progid_ok or exe_path is not None
-        if classico_presente:
-            app_item = StatusItemDiagnostico(
-                chave="outlook",
-                nome="Microsoft Outlook Clássico",
-                nivel="ERRO",
-                resumo="O 'Novo Outlook' está ativo e o Outlook Clássico está fechado.",
-                orientacao=ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
-                detalhes={
-                    "progid_ok": progid_ok,
-                    "exe_path": str(exe_path or ""),
-                    "novo_outlook": True,
-                    "proc_classic": False,
-                    "proc_novo": proc_novo,
-                },
-            )
-            conta_item = StatusItemDiagnostico(
-                chave="conta_outlook",
-                nome="Conta / Login do Outlook",
-                nivel="AVISO",
-                resumo="Aguardando abertura do 'Outlook (clássico)' para validar seu login.",
-                orientacao="Após abrir e logar no Outlook Clássico, clique em 'Testar Conexão Outlook'.",
-                detalhes={},
-            )
-            return app_item, conta_item
-
-        app_item = StatusItemDiagnostico(
-            chave="outlook",
-            nome="Microsoft Outlook Clássico",
-            nivel="ERRO",
-            resumo="O 'Novo Outlook' está ativo; ele não suporta envio automático.",
-            orientacao=ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
-            detalhes={"progid_ok": False, "novo_outlook": True, "proc_classic": False, "proc_novo": proc_novo},
-        )
-        conta_item = StatusItemDiagnostico(
-            chave="conta_outlook",
-            nome="Conta / Login do Outlook",
-            nivel="ERRO",
-            resumo="Validação de login pendente até abrir ou instalar o Outlook Clássico.",
-            orientacao="Após abrir o Outlook Clássico, confirme que sua conta institucional está conectada.",
-            detalhes={},
-        )
-        return app_item, conta_item
-
-    # 2. Caso crítico: Outlook Clássico não instalado
+    # 1. Outlook Clássico não encontrado no computador
     if not progid_ok and exe_path is None:
+        if novo_outlook_reg or proc_novo:
+            resumo_app = "Apenas o 'Novo Outlook' foi detectado (Outlook Clássico não encontrado)."
+            ori_app = ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO
+        else:
+            resumo_app = "Outlook Clássico (OUTLOOK.EXE) não encontrado neste computador."
+            ori_app = "Instale o Microsoft Outlook Clássico (Office/Microsoft 365 Desktop) antes de enviar e-mails."
         app_item = StatusItemDiagnostico(
             chave="outlook",
             nome="Microsoft Outlook Clássico",
             nivel="ERRO",
-            resumo="Outlook Clássico (OUTLOOK.EXE) não encontrado neste computador.",
-            orientacao="Instale o Microsoft Outlook Clássico (Office/Microsoft 365 Desktop) antes de enviar e-mails.",
-            detalhes={"progid_ok": False, "exe_path": ""},
+            resumo=resumo_app,
+            orientacao=ori_app,
+            detalhes={"progid_ok": False, "exe_path": "", "novo_outlook": bool(novo_outlook_reg or proc_novo)},
         )
         conta_item = StatusItemDiagnostico(
             chave="conta_outlook",
             nome="Conta / Login do Outlook",
-            nivel="ERRO",
-            resumo="Não é possível verificar conta sem o Outlook Clássico instalado.",
+            nivel="AVISO",
+            resumo="Aguardando instalação do Outlook Clássico.",
             orientacao="",
             detalhes={},
         )
         return app_item, conta_item
 
-    # 3. COM ausente mesmo com OUTLOOK.EXE presente
+    # 2. COM ausente mesmo com OUTLOOK.EXE presente
     if not progid_ok and exe_path is not None:
         app_item = StatusItemDiagnostico(
             chave="outlook",
@@ -599,53 +565,40 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
         )
         return app_item, conta_item
 
-    # 4. Instalado, mas nunca teve perfil configurado
-    if not perfis_mapi and not proc_classic and not testar_com:
-        app_item = StatusItemDiagnostico(
-            chave="outlook",
-            nome="Microsoft Outlook Clássico",
-            nivel="OK",
-            resumo="Outlook Clássico instalado.",
-            detalhes={"progid_ok": True, "exe_path": str(exe_path or ""), "perfis": []},
-        )
-        conta_item = StatusItemDiagnostico(
-            chave="conta_outlook",
-            nome="Conta / Login do Outlook",
-            nivel="ERRO",
-            resumo="Nenhuma conta ou perfil configurado no Outlook Clássico.",
-            orientacao=(
-                "Abra o 'Outlook (clássico)' no Menu Iniciar e faça login com seu e-mail "
-                "institucional para criar o perfil antes de enviar."
-            ),
-            detalhes={"perfis": []},
-        )
-        return app_item, conta_item
-
-    # 5. Leve e fechado no momento (não lança processo em background sem o usuário pedir)
+    # 3. Outlook Clássico instalado e fechado no momento:
+    #    não obriga abrir manualmente; o envio (ou testar_com=True) conecta automaticamente via COM.
     if not proc_classic and not testar_com:
-        perfil_txt = perfis_mapi[0] if perfis_mapi else "padrão"
+        resumo_app = (
+            "Outlook Clássico instalado (conectado automaticamente no envio)."
+            if not (novo_outlook_reg or proc_novo)
+            else "Outlook Clássico instalado (conexão automática testada no envio)."
+        )
         app_item = StatusItemDiagnostico(
             chave="outlook",
             nome="Microsoft Outlook Clássico",
             nivel="OK",
-            resumo="Outlook Clássico instalado (atualmente fechado).",
-            detalhes={"progid_ok": True, "exe_path": str(exe_path or ""), "proc_classic": False},
+            resumo=resumo_app,
+            detalhes={
+                "progid_ok": True,
+                "exe_path": str(exe_path or ""),
+                "proc_classic": False,
+                "novo_outlook": bool(novo_outlook_reg or proc_novo),
+            },
         )
         conta_item = StatusItemDiagnostico(
             chave="conta_outlook",
             nome="Conta / Login do Outlook",
-            nivel="AVISO",
-            resumo=f"Perfil '{perfil_txt}' detectado, mas o Outlook Clássico está fechado para conferir o login.",
-            orientacao="Abra o Outlook Clássico ou clique em 'Testar Conexão' antes de disparar os e-mails.",
-            detalhes={"perfis": perfis_mapi, "proc_classic": False},
+            nivel="OK",
+            resumo="Verificada automaticamente ao enviar e-mails.",
+            detalhes={"perfis": perfis_mapi, "proc_classic": False, "verificacao_no_envio": True},
         )
         return app_item, conta_item
 
-    # 6. Sessão ativa (proc_classic já rodando ou testar_com=True)
+    # 4. Sessão ativa (proc_classic já rodando ou testar_com=True -> conecta automaticamente via Dispatch)
     if win32 is None:
         return (
             StatusItemDiagnostico("outlook", "Microsoft Outlook Clássico", "ERRO", "pywin32 indisponível."),
-            StatusItemDiagnostico("conta_outlook", "Conta / Login do Outlook", "ERRO", "Não verificado."),
+            StatusItemDiagnostico("conta_outlook", "Conta / Login do Outlook", "AVISO", "Não verificado."),
         )
 
     com_local = _inicializar_com_se_preciso()
@@ -655,13 +608,13 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
         except Exception:
             if not testar_com:
                 return (
-                    StatusItemDiagnostico("outlook", "Microsoft Outlook Clássico", "OK", "Outlook Clássico instalado (em execução)."),
+                    StatusItemDiagnostico("outlook", "Microsoft Outlook Clássico", "OK", "Outlook Clássico ativo."),
                     StatusItemDiagnostico(
                         "conta_outlook",
                         "Conta / Login do Outlook",
-                        "AVISO",
-                        "Outlook aberto, aguardando teste de sessão MAPI.",
-                        "Clique em 'Testar Conexão' para validar sua conta conectada.",
+                        "OK",
+                        "Verificada automaticamente ao enviar e-mails.",
+                        detalhes={"verificacao_no_envio": True},
                     ),
                 )
             outlook = win32.Dispatch("Outlook.Application")
@@ -677,6 +630,14 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
         sessao = _inspecionar_sessao_outlook(outlook)
         contas = sessao["contas"]
         if sessao["qtd_contas"] == 0:
+            if not checar_conta_agora:
+                return app_item, StatusItemDiagnostico(
+                    chave="conta_outlook",
+                    nome="Conta / Login do Outlook",
+                    nivel="OK",
+                    resumo="Verificada automaticamente ao enviar e-mails.",
+                    detalhes=sessao,
+                )
             conta_item = StatusItemDiagnostico(
                 chave="conta_outlook",
                 nome="Conta / Login do Outlook",
@@ -689,6 +650,14 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
 
         principal = contas[0]
         if sessao["offline"] or sessao["exchange_connection_mode"] in (_OL_CONNECTION_OFFLINE, _OL_CONNECTION_DISCONNECTED):
+            if not checar_conta_agora:
+                return app_item, StatusItemDiagnostico(
+                    chave="conta_outlook",
+                    nome="Conta / Login do Outlook",
+                    nivel="OK",
+                    resumo="Verificada automaticamente ao enviar e-mails.",
+                    detalhes=sessao,
+                )
             conta_item = StatusItemDiagnostico(
                 chave="conta_outlook",
                 nome="Conta / Login do Outlook",
@@ -711,20 +680,25 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
         )
         return app_item, conta_item
     except Exception as exc:
+        if (novo_outlook_reg or proc_novo) and not proc_classic:
+            resumo_err = "O 'Novo Outlook' impediu a conexão automática com o Outlook Clássico."
+            ori_err = ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO
+        else:
+            resumo_err = "Falha ao conectar ao Outlook Clássico."
+            ori_err = traduzir_erro_outlook(exc)
         return (
             StatusItemDiagnostico(
                 chave="outlook",
                 nome="Microsoft Outlook Clássico",
                 nivel="ERRO",
-                resumo="Falha ao conectar ao Outlook Clássico.",
-                orientacao=traduzir_erro_outlook(exc),
+                resumo=resumo_err,
+                orientacao=ori_err,
             ),
             StatusItemDiagnostico(
                 chave="conta_outlook",
                 nome="Conta / Login do Outlook",
-                nivel="ERRO",
-                resumo="Não foi possível validar sua conta por erro de conexão com o Outlook.",
-                orientacao="Abra o 'Outlook (clássico)' manualmente, conclua seu login e tente novamente.",
+                nivel="AVISO",
+                resumo="Não foi possível validar a conta devido à falha de conexão.",
             ),
         )
     finally:

@@ -37,17 +37,17 @@ def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
     try:
         outlook = win32.GetActiveObject("Outlook.Application")
     except Exception:
-        processos = _listar_processos_em_execucao()
-        if _novo_outlook_ativado_registro() or ("olk.exe" in processos and "outlook.exe" not in processos):
-            raise RuntimeError(
-                "O 'Novo Outlook' está ativo e o Microsoft Outlook Clássico não está aberto.\n"
-                f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
-                "Depois, tente enviar novamente."
-            )
         try:
             outlook = win32.Dispatch("Outlook.Application")
             origem_msg = "Iniciado novo processo do Microsoft Outlook Clássico."
         except Exception as e:
+            processos = _listar_processos_em_execucao()
+            if _novo_outlook_ativado_registro() or ("olk.exe" in processos and "outlook.exe" not in processos):
+                raise RuntimeError(
+                    "Não foi possível conectar automaticamente ao Outlook Clássico porque o 'Novo Outlook' está ativo.\n"
+                    f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
+                    "Depois, tente enviar novamente."
+                ) from e
             raise RuntimeError(traduzir_erro_outlook(e)) from e
 
     sessao = _inspecionar_sessao_outlook(outlook)

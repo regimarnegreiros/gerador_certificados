@@ -141,24 +141,28 @@ class BannerDiagnosticoWidget(QFrame):
     solicitar_teste_com = Signal()
     solicitar_detalhes = Signal()
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: Optional[QWidget] = None, ocultar_quando_ok: bool = False):
         super().__init__(parent)
         self.setObjectName("BannerDiagnostico")
-        self.setProperty("nivel", "AVISO")
-        self.nivel_atual = "AVISO"
+        self.setProperty("nivel", "OK")
+        self.nivel_atual = "OK"
         self.itens_atuais: Sequence[StatusItemDiagnostico] = ()
         self._proximo_testar_com = True
+        self._ocultar_quando_ok = ocultar_quando_ok
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 9, 12, 9)
+        self._layout = layout
+        layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(10)
 
         col_txt = QVBoxLayout()
         col_txt.setSpacing(2)
 
-        self.lbl_titulo = QLabel("Verificando ambiente...")
+        self.lbl_titulo = QLabel("Ambiente pronto.")
         self.lbl_titulo.setWordWrap(True)
-        self.lbl_titulo.setStyleSheet("font-weight: 700; font-size: 9.5pt; border: none; background: transparent;")
+        self.lbl_titulo.setStyleSheet(
+            f"font-weight: 500; font-size: 9pt; color: {COR_TEXTO_SUAVE}; border: none; background: transparent;"
+        )
 
         self.lbl_orientacao = QLabel("")
         self.lbl_orientacao.setWordWrap(True)
@@ -178,7 +182,7 @@ class BannerDiagnosticoWidget(QFrame):
         self.btn_testar.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_testar.clicked.connect(self._ao_clicar_acao_principal)
 
-        self.btn_detalhes = QPushButton("Diagnóstico")
+        self.btn_detalhes = QPushButton("Detalhes")
         self.btn_detalhes.setProperty("class", "Secondary")
         self.btn_detalhes.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_detalhes.clicked.connect(self.solicitar_detalhes.emit)
@@ -188,6 +192,9 @@ class BannerDiagnosticoWidget(QFrame):
 
         layout.addLayout(col_txt, 1)
         layout.addLayout(col_btns)
+
+        if self._ocultar_quando_ok:
+            self.setVisible(False)
 
     def _ao_clicar_acao_principal(self) -> None:
         self.solicitar_acao.emit(self._proximo_testar_com)
@@ -208,13 +215,15 @@ class BannerDiagnosticoWidget(QFrame):
         self.btn_detalhes.setText(rotulo_det)
 
         if not self.itens_atuais:
-            self.nivel_atual = "AVISO"
-            self.setProperty("nivel", "AVISO")
-            self.lbl_titulo.setText("Diagnóstico ainda não executado.")
+            self.nivel_atual = "OK"
+            self.setProperty("nivel", "OK")
+            self._layout.setContentsMargins(12, 6, 12, 6)
+            self.lbl_titulo.setText("Verificação de requisitos feita automaticamente ao executar.")
             self.lbl_titulo.setStyleSheet(
-                f"font-weight: 700; font-size: 9.5pt; color: {COR_AVISO}; border: none; background: transparent;"
+                f"font-weight: 500; font-size: 9pt; color: {COR_TEXTO_SUAVE}; border: none; background: transparent;"
             )
             self.lbl_orientacao.setVisible(False)
+            self.setVisible(not self._ocultar_quando_ok)
             repolish_widget(self)
             return
 
@@ -223,34 +232,40 @@ class BannerDiagnosticoWidget(QFrame):
         self.nivel_atual = item_topo.nivel
         self.setProperty("nivel", item_topo.nivel)
 
-        if item_topo.nivel == "ERRO":
-            cor_tit = COR_ERRO
-            prefixo = "Bloqueio"
-        elif item_topo.nivel == "AVISO":
-            cor_tit = COR_AVISO
-            prefixo = "Atenção"
-        else:
-            cor_tit = COR_SUCESSO
-            prefixo = "Pronto"
+        problemas = [it for it in self.itens_atuais if it.nivel in ("ERRO", "AVISO")]
+        if not problemas:
+            if self._ocultar_quando_ok:
+                self.lbl_orientacao.setVisible(False)
+                self.setVisible(False)
+                repolish_widget(self)
+                return
 
+            self.setVisible(True)
+            self._layout.setContentsMargins(12, 6, 12, 6)
+            self.lbl_titulo.setStyleSheet(
+                f"font-weight: 500; font-size: 9pt; color: {COR_TEXTO_SUAVE}; border: none; background: transparent;"
+            )
+            resumos = " | ".join(it.resumo for it in self.itens_atuais)
+            self.lbl_titulo.setText(resumos)
+            self.lbl_orientacao.setVisible(False)
+            repolish_widget(self)
+            return
+
+        self.setVisible(True)
+        self._layout.setContentsMargins(12, 9, 12, 9)
+        cor_tit = COR_ERRO if item_topo.nivel == "ERRO" else COR_AVISO
+        prefixo = "Bloqueio" if item_topo.nivel == "ERRO" else "Atenção"
         self.lbl_titulo.setStyleSheet(
             f"font-weight: 700; font-size: 9.5pt; color: {cor_tit}; border: none; background: transparent;"
         )
 
-        # Resume itens problemáticos ou mostra resumo do principal
-        problemas = [it for it in self.itens_atuais if it.nivel in ("ERRO", "AVISO")]
-        if problemas:
-            resumos = " | ".join(f"{it.nome}: {it.resumo}" for it in problemas)
-            self.lbl_titulo.setText(f"{prefixo} — {resumos}")
-            orientacoes = [it.orientacao for it in problemas if it.orientacao]
-            if orientacoes:
-                self.lbl_orientacao.setText(_formatar_como_resolver("\n".join(orientacoes)))
-                self.lbl_orientacao.setVisible(True)
-            else:
-                self.lbl_orientacao.setVisible(False)
+        resumos = " | ".join(f"{it.nome}: {it.resumo}" for it in problemas)
+        self.lbl_titulo.setText(f"{prefixo} — {resumos}")
+        orientacoes = [it.orientacao for it in problemas if it.orientacao]
+        if orientacoes:
+            self.lbl_orientacao.setText(_formatar_como_resolver("\n".join(orientacoes)))
+            self.lbl_orientacao.setVisible(True)
         else:
-            resumos = " | ".join(it.resumo for it in self.itens_atuais)
-            self.lbl_titulo.setText(f"{prefixo} — {resumos}")
             self.lbl_orientacao.setVisible(False)
 
         repolish_widget(self)

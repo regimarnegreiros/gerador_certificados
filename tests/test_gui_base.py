@@ -1187,10 +1187,11 @@ class TestGuiBase(unittest.TestCase):
 
             self.assertEqual(dlg.lbl_badge_geral.text(), "OK")
             self.assertEqual(janela.btn_status_ambiente.property("nivel"), "OK")
-            self.assertEqual(janela.btn_status_ambiente.text(), "Ambiente: Pronto")
+            self.assertEqual(janela.btn_status_ambiente.text(), "Ambiente: OK")
             self.assertEqual(janela.tab_certificados.banner_diagnostico.nivel_atual, "OK")
-            self.assertEqual(janela.tab_certificados.banner_diagnostico.btn_testar.text(), "Testar Ambiente")
+            self.assertTrue(janela.tab_certificados.banner_diagnostico.isHidden())
             self.assertEqual(janela.tab_emails.banner_diagnostico.nivel_atual, "OK")
+            self.assertFalse(janela.tab_emails.banner_diagnostico.isHidden())
             self.assertEqual(janela.tab_emails.banner_diagnostico.btn_testar.text(), "Testar Conexão Outlook")
 
             # 5. Semântica consistente quando apenas uma planilha Excel está aberta

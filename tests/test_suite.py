@@ -2250,12 +2250,27 @@ class TestGeradorCertificados(unittest.TestCase):
         import core.diagnostico as diag_mod
         import core.emails as email_mod
 
-        # 1a. Novo Outlook ativo + Clássico instalado porém fechado -> 1 bloqueio claro orientando abrir Clássico sem precisar desativar Novo Outlook
+        # 1a. Checagem passiva (para_envio=False, testar_com=False) com Outlook instalado e fechado -> OK silencioso sem obrigar abrir Outlook
+        for uso_novo in (False, True):
+            with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=uso_novo), \
+                 patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"} if uso_novo else set()), \
+                 patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+                 patch.object(diag_mod, "_progid_registrado", return_value=True), \
+                 patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=[]):
+                app_pass, conta_pass = diag_mod.verificar_outlook_classic(testar_com=False, para_envio=False)
+            self.assertEqual(app_pass.nivel, "OK")
+            self.assertEqual(conta_pass.nivel, "OK")
+            self.assertIn("enviar", conta_pass.resumo.lower())
+
+        # 1b. Quando testar_com=True tenta conectar automaticamente via COM e Novo Outlook falha -> ERRO com 1a e 2a opcao
         with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
              patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
              patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
-             patch.object(diag_mod, "_progid_registrado", return_value=True):
-            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=False)
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(diag_mod.win32, "Dispatch", side_effect=Exception("CO_E_SERVER_EXEC_FAILURE")):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
         self.assertEqual(app_it.nivel, "ERRO")
         self.assertIn("novo outlook", app_it.resumo.lower())
         ori_low = app_it.orientacao.lower()
@@ -2266,25 +2281,35 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertLess(ori_low.index("outlook (clássico)"), ori_low.index("novo outlook"))
         self.assertEqual(conta_it.nivel, "AVISO")
 
-        # 1b. Novo Outlook ativo sem Outlook Clássico encontrado
+        # 1c. Sem Outlook Clássico encontrado no computador -> ERRO claro mesmo em checagem passiva
         with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
              patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
              patch.object(diag_mod, "_localizar_executavel_office", return_value=None), \
              patch.object(diag_mod, "_progid_registrado", return_value=False):
             app_sem, conta_sem = diag_mod.verificar_outlook_classic(testar_com=False)
         self.assertEqual(app_sem.nivel, "ERRO")
-        self.assertEqual(conta_sem.nivel, "ERRO")
+        self.assertEqual(conta_sem.nivel, "AVISO")
 
-        # 2. Outlook Clássico instalado mas sem perfis MAPI
-        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+        # 2. Se testar_com=True conectar automaticamente via Dispatch mesmo com Outlook fechado (e Novo Outlook no registro), valida conta online -> OK!
+        fake_outlook_ok = MagicMock()
+        ns_ok = fake_outlook_ok.GetNamespace.return_value
+        ns_ok.Accounts.Count = 1
+        acc_ok = MagicMock()
+        acc_ok.SmtpAddress = "auto@anm.gov.br"
+        ns_ok.Accounts.Item.return_value = acc_ok
+        ns_ok.Offline = False
+        ns_ok.ExchangeConnectionMode = 700
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
              patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()), \
              patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
              patch.object(diag_mod, "_progid_registrado", return_value=True), \
-             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=[]):
-            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=False)
-        self.assertEqual(app_it.nivel, "OK")
-        self.assertEqual(conta_it.nivel, "ERRO")
-        self.assertIn("nenhuma conta", conta_it.resumo.lower())
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(diag_mod.win32, "Dispatch", return_value=fake_outlook_ok):
+            app_auto, conta_auto = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_auto.nivel, "OK")
+        self.assertEqual(conta_auto.nivel, "OK")
+        self.assertIn("auto@anm.gov.br", conta_auto.resumo)
 
         # 3. Outlook Clássico ativo (COM) sem conta logada (Accounts.Count == 0)
         fake_outlook_vazio = MagicMock()
@@ -2365,7 +2390,16 @@ class TestGeradorCertificados(unittest.TestCase):
                 email_mod.conectar_outlook()
         self.assertIn("offline", str(ctx_o.exception).lower())
 
+        # 6b. conectar_outlook tenta Dispatch automatico mesmo com Outlook fechado e Novo Outlook ativo,
+        # e só orienta abrir/desativar se Dispatch falhar; se Dispatch funcionar, envia sem pedir ao usuário abrir antes!
         with patch.object(email_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(email_mod.win32, "Dispatch", return_value=fake_outlook_ok), \
+             patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
+            self.assertIs(email_mod.conectar_outlook(), fake_outlook_ok)
+
+        with patch.object(email_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(email_mod.win32, "Dispatch", side_effect=Exception("falha COM")), \
              patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
              patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
             with self.assertRaises(RuntimeError) as ctx_n:

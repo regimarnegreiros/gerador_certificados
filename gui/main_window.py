@@ -540,7 +540,7 @@ class MainWindow(QMainWindow):
         elif relatorio.qtd_avisos > 0:
             texto_btn = f"Ambiente: {relatorio.qtd_avisos} alerta(s)"
         else:
-            texto_btn = "Ambiente: Pronto"
+            texto_btn = "Ambiente: OK"
 
         self.btn_status_ambiente.setText(texto_btn)
         self.btn_status_ambiente.setProperty("nivel", nivel)

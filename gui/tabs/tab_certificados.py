@@ -78,7 +78,7 @@ class TabCertificadosWidget(QWidget):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
 
-        self.banner_diagnostico = BannerDiagnosticoWidget(self)
+        self.banner_diagnostico = BannerDiagnosticoWidget(self, ocultar_quando_ok=True)
         self.banner_diagnostico.solicitar_acao.connect(self.solicitar_teste_ambiente.emit)
         self.banner_diagnostico.solicitar_detalhes.connect(self.solicitar_diagnostico_ambiente.emit)
         layout.addWidget(self.banner_diagnostico)

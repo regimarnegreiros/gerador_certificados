@@ -596,12 +596,13 @@ QProgressBar::chunk {{
     background-color: #1C3E7A;
 }}
 #EnvStatusButton[nivel="OK"] {{
-    background-color: #103A29;
-    border: 1px solid #34D399;
-    color: #ECFDF5;
+    background-color: #0D2854;
+    border: 1px solid #2B4C7E;
+    color: #CBD5E1;
 }}
 #EnvStatusButton[nivel="OK"]:hover {{
-    background-color: #16513A;
+    background-color: #163A73;
+    color: #FFFFFF;
 }}
 #EnvStatusButton[nivel="AVISO"] {{
     background-color: #452708;
@@ -626,8 +627,8 @@ QFrame#BannerDiagnostico {{
     background-color: {COR_SUPERFICIE};
 }}
 QFrame#BannerDiagnostico[nivel="OK"] {{
-    background-color: {COR_SUCESSO_FUNDO};
-    border: 1px solid #9AE6B4;
+    background-color: #F8FAFC;
+    border: 1px solid {COR_BORDA};
 }}
 QFrame#BannerDiagnostico[nivel="AVISO"] {{
     background-color: {COR_AVISO_FUNDO};

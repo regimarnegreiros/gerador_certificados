@@ -309,8 +309,8 @@ class TabEmailsWidget(QWidget):
         self.banner_diagnostico.atualizar_de_itens(itens, rotulo_padrao_ok="Testar Conexão Outlook")
 
     def _verificar_prereq_outlook_antes_envio(self) -> bool:
-        """Bloqueia antes de enviar se Novo Outlook, ausência de conta/perfil ou Offline estiverem ativos."""
-        itens = list(verificar_outlook_classic(testar_com=False))
+        """Bloqueia no envio se Novo Outlook, ausência de conta/perfil ou Offline estiverem ativos."""
+        itens = list(verificar_outlook_classic(testar_com=False, para_envio=True))
         return exibir_bloqueios_se_houver(
             parent=self,
             banner=self.banner_diagnostico,
