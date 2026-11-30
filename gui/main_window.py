@@ -9,9 +9,10 @@ from typing import Any, Dict, List, Optional, Union
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -587,16 +588,51 @@ class MainWindow(QMainWindow):
             nome_predefinido = None
 
         if nome_predefinido is None:
-            nome, ok = QInputDialog.getText(
-                self,
-                "Novo Curso — ANM",
-                "Digite o nome oficial do curso (como aparecerá no certificado):",
-            )
-            if not ok:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Novo Curso — ANM")
+            dlg.setMinimumWidth(420)
+            v = QVBoxLayout(dlg)
+            v.setSpacing(10)
+
+            lbl_prompt = QLabel("Digite o nome oficial do curso (como aparecerá no certificado):")
+            lbl_prompt.setWordWrap(True)
+            v.addWidget(lbl_prompt)
+
+            txt_nome = QLineEdit()
+            txt_nome.setPlaceholderText("Ex: Gestão Estratégica e Integridade na ANM")
+            v.addWidget(txt_nome)
+
+            lbl_dica = QLabel("Preencha o nome do curso para habilitar a criação.")
+            lbl_dica.setProperty("class", "MutedText")
+            v.addWidget(lbl_dica)
+
+            box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            btn_criar = box.button(QDialogButtonBox.StandardButton.Ok)
+            btn_criar.setText("Criar Curso")
+            btn_criar.setObjectName("PrimaryButton")
+            btn_criar.setEnabled(False)
+            box.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+            box.accepted.connect(dlg.accept)
+            box.rejected.connect(dlg.reject)
+            v.addWidget(box)
+
+            def _ao_digitar_nome(raw: str) -> None:
+                limpo_ini = raw.replace("\r", " ").replace("\n", " ").lstrip()
+                if limpo_ini != raw:
+                    txt_nome.setText(limpo_ini)
+                    return
+                valido = bool(limpo_ini.strip())
+                btn_criar.setEnabled(valido)
+                lbl_dica.setText("" if valido else "Preencha o nome do curso para habilitar a criação.")
+
+            txt_nome.textChanged.connect(_ao_digitar_nome)
+            txt_nome.setFocus()
+
+            if dlg.exec() != QDialog.DialogCode.Accepted:
                 return None
-            nome_curso = nome.strip()
+            nome_curso = " ".join(txt_nome.text().split())
         else:
-            nome_curso = str(nome_predefinido).strip()
+            nome_curso = " ".join(str(nome_predefinido).split())
 
         if not nome_curso:
             QMessageBox.warning(self, "Nome inválido", "O nome do curso não pode ficar vazio.")

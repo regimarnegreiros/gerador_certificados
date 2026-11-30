@@ -213,7 +213,7 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
 }}
 
 /* Inputs */
-QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
+QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QTimeEdit, QComboBox {{
     background-color: {COR_SUPERFICIE};
     color: {COR_TEXTO};
     border: 1px solid {COR_BORDA};
@@ -222,17 +222,17 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     selection-background-color: {COR_AZUL_PRIMARIO};
     selection-color: #FFFFFF;
 }}
-QSpinBox, QDoubleSpinBox {{
+QSpinBox, QDoubleSpinBox, QTimeEdit {{
     padding-right: 24px;
 }}
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTimeEdit:focus, QComboBox:focus {{
     border: 1px solid {COR_AZUL_PRIMARIO};
 }}
-QLineEdit[invalid="true"], QPlainTextEdit[invalid="true"], QSpinBox[invalid="true"], QDoubleSpinBox[invalid="true"] {{
+QLineEdit[invalid="true"], QPlainTextEdit[invalid="true"], QSpinBox[invalid="true"], QDoubleSpinBox[invalid="true"], QTimeEdit[invalid="true"] {{
     border: 1.5px solid {COR_ERRO};
     background-color: #FFF5F5;
 }}
-QLineEdit[warning="true"], QPlainTextEdit[warning="true"], QSpinBox[warning="true"], QDoubleSpinBox[warning="true"] {{
+QLineEdit[warning="true"], QPlainTextEdit[warning="true"], QSpinBox[warning="true"], QDoubleSpinBox[warning="true"], QTimeEdit[warning="true"] {{
     border: 1.5px solid {COR_AMBAR_ANM};
     background-color: #FFFBEB;
 }}
@@ -295,7 +295,7 @@ QCalendarWidget QAbstractItemView:disabled {{
 }}
 
 /* Botões e setas dos SpinBox */
-QSpinBox::up-button, QDoubleSpinBox::up-button {{
+QSpinBox::up-button, QDoubleSpinBox::up-button, QTimeEdit::up-button {{
     subcontrol-origin: border;
     subcontrol-position: top right;
     width: 22px;
@@ -304,13 +304,13 @@ QSpinBox::up-button, QDoubleSpinBox::up-button {{
     border-bottom: 1px solid {COR_BORDA};
     border-top-right-radius: 3px;
 }}
-QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover {{
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QTimeEdit::up-button:hover {{
     background-color: #E2E8F0;
 }}
-QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed {{
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed, QTimeEdit::up-button:pressed {{
     background-color: #CBD5E1;
 }}
-QSpinBox::down-button, QDoubleSpinBox::down-button {{
+QSpinBox::down-button, QDoubleSpinBox::down-button, QTimeEdit::down-button {{
     subcontrol-origin: border;
     subcontrol-position: bottom right;
     width: 22px;
@@ -318,18 +318,18 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {{
     border-left: 1px solid {COR_BORDA};
     border-bottom-right-radius: 3px;
 }}
-QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover, QTimeEdit::down-button:hover {{
     background-color: #E2E8F0;
 }}
-QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {{
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed, QTimeEdit::down-button:pressed {{
     background-color: #CBD5E1;
 }}
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QTimeEdit::up-arrow {{
     image: url("{seta_cima}");
     width: 10px;
     height: 10px;
 }}
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QTimeEdit::down-arrow {{
     image: url("{seta_baixo}");
     width: 10px;
     height: 10px;

@@ -30,6 +30,8 @@ from core.config import (
     CursoConfig,
     DEFAULT_ASSUNTO_EMAIL,
     DEFAULT_LOCAL_EMISSAO,
+    corrigir_data_automatica,
+    email_parece_valido,
     normalizar_data_flexivel,
     normalizar_lista_emails,
     parse_date,
@@ -74,6 +76,18 @@ class _CorpoEmailAutoEdit(QPlainTextEdit):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.ajustar_altura()
+
+
+class _IgnorarEmailsEdit(QPlainTextEdit):
+    """Lista de e-mails ignorados que padroniza linhas e remove duplicidades ao sair."""
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        bruto = self.toPlainText()
+        lista = normalizar_lista_emails(bruto)
+        novo = "\n".join(lista)
+        if bruto.strip() and novo != bruto.strip():
+            self.setPlainText(novo)
 
 
 class TabConfigWidget(QWidget):
@@ -144,9 +158,11 @@ class TabConfigWidget(QWidget):
         self.txt_data_emissao = CampoDataWidget("DD/MM/AAAA", permitir_vazio=False)
 
         self.txt_data_fim.definir_fallback_data(self.txt_data_inicio.text)
+        self.txt_data_fim.definir_data_minima(self.txt_data_inicio.text)
         self.txt_data_emissao.definir_fallback_data(
             lambda: self.txt_data_fim.text().strip() or self.txt_data_inicio.text().strip()
         )
+        self.txt_data_inicio.editingFinished.connect(self._ao_finalizar_data_inicio)
 
         datas_row.addWidget(QLabel("Início:"))
         datas_row.addWidget(self.txt_data_inicio, 1)
@@ -156,6 +172,8 @@ class TabConfigWidget(QWidget):
         datas_row.addWidget(self.txt_data_emissao, 1)
 
         self.txt_local_emissao = QLineEdit()
+
+        self.txt_nome_curso.editingFinished.connect(self._ao_finalizar_nome_curso)
 
         form_g.addRow("Nome oficial do curso:", self.txt_nome_curso)
 
@@ -227,9 +245,10 @@ class TabConfigWidget(QWidget):
 
         lbl_ign = QLabel("E-mails ignorados na apuração (organizadores, instrutores, apoio técnico — um por linha):")
         lbl_ign.setProperty("class", "MutedText")
-        self.txt_ignorar_emails = QPlainTextEdit()
+        self.txt_ignorar_emails = _IgnorarEmailsEdit()
         self.txt_ignorar_emails.setMaximumHeight(85)
         self.txt_ignorar_emails.setPlaceholderText("organizador1@anm.gov.br\norganizador2@anm.gov.br")
+        self.txt_ignorar_emails.textChanged.connect(self._atualizar_validacao_campos)
         crit_v.addWidget(lbl_ign)
         crit_v.addWidget(self.txt_ignorar_emails)
         layout.addWidget(card_criterios)
@@ -393,15 +412,60 @@ class TabConfigWidget(QWidget):
         else:
             aplicar_estado_validacao_campo(self.txt_corpo_email, "")
 
+        emails_ign = normalizar_lista_emails(self.txt_ignorar_emails.toPlainText())
+        emails_ruins = [e for e in emails_ign if not email_parece_valido(e)]
+        if emails_ruins:
+            aplicar_estado_validacao_campo(
+                self.txt_ignorar_emails,
+                "warning",
+                f"Verifique o formato de e-mail ignorado: {', '.join(emails_ruins[:3])}",
+            )
+            avisos.append(f"E-mail ignorado incompleto ({emails_ruins[0]})")
+        else:
+            aplicar_estado_validacao_campo(self.txt_ignorar_emails, "")
+
+        pode_salvar = not erros and ch > 0.0 and bool(s_ini) and bool(s_emi)
+        self.btn_salvar.setEnabled(pode_salvar)
+        self.btn_avancar.setEnabled(pode_salvar)
+
         if erros:
+            msg_status = "Corrija: " + " | ".join(erros)
             self.lbl_validacao_gerais.setStyleSheet("color: #C62828; font-size: 9pt; font-weight: 600;")
-            self.lbl_validacao_gerais.setText("Corrija: " + " | ".join(erros))
+            self.lbl_validacao_gerais.setText(msg_status)
+            self.btn_salvar.setToolTip(msg_status)
+            self.btn_avancar.setToolTip(msg_status)
         elif avisos:
+            msg_aviso = "Pendente (preenchido ao importar presenças ou manualmente): " + ", ".join(avisos)
             self.lbl_validacao_gerais.setStyleSheet("color: #B45309; font-size: 9pt;")
-            self.lbl_validacao_gerais.setText("Pendente (preenchido ao importar presenças ou manualmente): " + ", ".join(avisos))
+            self.lbl_validacao_gerais.setText(msg_aviso)
+            tip_pend = "Informe carga horária > 0 h e datas válidas (ou importe os CSVs) para salvar." if not pode_salvar else ""
+            self.btn_salvar.setToolTip(tip_pend)
+            self.btn_avancar.setToolTip(tip_pend)
         else:
             self.lbl_validacao_gerais.setStyleSheet("color: #168821; font-size: 9pt; font-weight: 600;")
             self.lbl_validacao_gerais.setText("✓ Dados gerais e datas válidos.")
+            self.btn_salvar.setToolTip("")
+            self.btn_avancar.setToolTip("")
+
+    def _ao_finalizar_nome_curso(self) -> None:
+        limpo = " ".join(self.txt_nome_curso.text().split())
+        if not limpo and self._cfg is not None and self._cfg.nome_do_curso.strip():
+            limpo = self._cfg.nome_do_curso.strip()
+        if limpo != self.txt_nome_curso.text():
+            self.txt_nome_curso.setText(limpo)
+
+    def _ao_finalizar_data_inicio(self) -> None:
+        s_ini = self.txt_data_inicio.text().strip()
+        s_fim = self.txt_data_fim.text().strip()
+        if not s_ini or not s_fim:
+            return
+        try:
+            dt_ini = parse_date(normalizar_data_flexivel(s_ini))
+            dt_fim = parse_date(normalizar_data_flexivel(s_fim))
+            if dt_fim < dt_ini:
+                self.txt_data_fim.setText(dt_ini.strftime("%d/%m/%Y"))
+        except Exception:
+            pass
 
     def _inserir_marcador(self, marcador: str) -> None:
         self.txt_corpo_email.insertPlainText(marcador)
@@ -449,10 +513,7 @@ class TabConfigWidget(QWidget):
         limpo = valor.strip()
         if not limpo:
             return ""
-        try:
-            return normalizar_data_flexivel(limpo)
-        except Exception:
-            return limpo
+        return corrigir_data_automatica(limpo, fallback=limpo)
 
     def _construir_config_do_formulario(self) -> CursoConfig:
         base = CursoConfig.from_dict(self._cfg.to_dict()) if self._cfg is not None else CursoConfig()

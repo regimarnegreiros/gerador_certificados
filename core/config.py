@@ -3,8 +3,9 @@ Módulo de configuração estruturada em JSON versionado (curso.json e app_confi
 validação de regras de negócio e migração automática de esquema entre versões.
 """
 
+import calendar
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 import json
 from pathlib import Path
 import re
@@ -150,6 +151,174 @@ def format_time_str(t: Optional[time]) -> str:
     if t is None:
         return ""
     return t.strftime("%H:%M:%S") if t.second else t.strftime("%H:%M")
+
+
+def corrigir_data_automatica(date_str: str, fallback: str = "") -> str:
+    """
+    Normaliza uma data e corrige automaticamente dia/mês fora do calendário
+    (ex.: '31/02/2026' -> '28/02/2026', '35/15/2026' -> '31/12/2026') para 'DD/MM/AAAA'.
+    Retorna fallback quando não houver dígitos suficientes.
+    """
+    clean = str(date_str or "").strip()
+    if not clean:
+        return ""
+    try:
+        return normalizar_data_flexivel(clean)
+    except ValueError:
+        pass
+
+    fallback_ano = datetime.now().year
+    if fallback:
+        try:
+            fallback_ano = parse_date(normalizar_data_flexivel(fallback)).year
+        except Exception:
+            pass
+
+    somente_digitos = re.sub(r"\D", "", clean)
+    partes = re.findall(r"\d+", clean)
+
+    if not re.search(r"[/\-.\s]", clean):
+        if len(somente_digitos) >= 8:
+            dia = int(somente_digitos[:2])
+            mes = int(somente_digitos[2:4])
+            ano = int(somente_digitos[4:8])
+        elif len(somente_digitos) == 6:
+            dia = int(somente_digitos[:2])
+            mes = int(somente_digitos[2:4])
+            ano_curto = int(somente_digitos[4:6])
+            ano = ano_curto + (2000 if ano_curto < 80 else 1900)
+        elif len(somente_digitos) == 4:
+            dia = int(somente_digitos[:2])
+            mes = int(somente_digitos[2:4])
+            ano = fallback_ano
+        else:
+            return fallback
+    elif len(partes) >= 3:
+        if len(partes[0]) == 4:
+            ano, mes, dia = int(partes[0]), int(partes[1]), int(partes[2])
+        else:
+            dia, mes = int(partes[0]), int(partes[1])
+            ano_txt = partes[2][:4]
+            ano = int(ano_txt) if ano_txt else fallback_ano
+            if len(ano_txt) == 2:
+                ano += 2000 if ano < 80 else 1900
+            elif len(ano_txt) in (1, 3) and ano == 0:
+                ano = fallback_ano
+    elif len(partes) == 2:
+        dia, mes = int(partes[0]), int(partes[1])
+        ano = fallback_ano
+    else:
+        return fallback
+
+    ano = max(1900, min(2100, ano))
+    mes = max(1, min(12, mes))
+    max_dia = calendar.monthrange(ano, mes)[1]
+    dia = max(1, min(max_dia, dia))
+    return f"{dia:02d}/{mes:02d}/{ano:04d}"
+
+
+def corrigir_horario_automatico(
+    time_str: str,
+    fallback: str = "",
+    permitir_segundos: bool = False,
+) -> str:
+    """
+    Normaliza e corrige automaticamente horários digitados com valores fora de faixa
+    (ex.: '25:75' -> '23:59', '8' -> '08:00', '08:' -> '08:00', '9999' -> '23:59').
+    Retorna fallback quando não houver dígitos aproveitáveis.
+    """
+    clean = str(time_str or "").strip()
+    if not clean:
+        return ""
+
+    try:
+        t = parse_time(clean)
+        return format_time_str(t) if permitir_segundos else t.strftime("%H:%M")
+    except ValueError:
+        pass
+
+    ampm = None
+    m_ampm = re.match(r"^(.*?)\s*(AM|PM)$", clean, re.IGNORECASE)
+    if m_ampm:
+        clean_base = m_ampm.group(1).strip()
+        ampm = m_ampm.group(2).upper()
+    else:
+        clean_base = clean
+
+    partes = re.findall(r"\d+", clean_base)
+    if not partes:
+        return fallback
+
+    h = mi = s = 0
+    if len(partes) == 1 and re.fullmatch(r"\d+", clean_base):
+        dig = partes[0]
+        if len(dig) <= 2:
+            h, mi = int(dig), 0
+        elif len(dig) == 3:
+            h, mi = int(dig[0]), int(dig[1:3])
+        else:
+            if permitir_segundos and len(dig) >= 6:
+                h, mi, s = int(dig[:2]), int(dig[2:4]), int(dig[4:6])
+            else:
+                h, mi = int(dig[:2]), int(dig[2:4])
+    else:
+        h = int(partes[0][:2])
+        if len(partes) >= 2:
+            mi_raw = partes[1][:2]
+            mi = int(mi_raw.ljust(2, "0")) if len(mi_raw) == 1 else int(mi_raw)
+        if len(partes) >= 3 and permitir_segundos:
+            s_raw = partes[2][:2]
+            s = int(s_raw.ljust(2, "0")) if len(s_raw) == 1 else int(s_raw)
+
+    if ampm == "PM" and 1 <= h < 12:
+        h += 12
+    elif ampm == "AM" and h == 12:
+        h = 0
+
+    h = max(0, min(23, h))
+    mi = max(0, min(59, mi))
+    s = max(0, min(59, s))
+    t = time(h, mi, s if permitir_segundos else 0)
+    return format_time_str(t) if permitir_segundos else t.strftime("%H:%M")
+
+
+def corrigir_intervalo_horarios(
+    h_ini: str,
+    h_fim: str,
+    duracao_padrao_min: int = 60,
+) -> Tuple[str, str]:
+    """
+    Normaliza par (início, fim) e, se ambos estiverem preenchidos com fim <= início,
+    ajusta automaticamente o horário de término mantendo o intervalo válido.
+    """
+    ini_norm = corrigir_horario_automatico(h_ini, fallback="") if str(h_ini or "").strip() else ""
+    fim_norm = corrigir_horario_automatico(h_fim, fallback="") if str(h_fim or "").strip() else ""
+    if not ini_norm or not fim_norm:
+        return ini_norm, fim_norm
+
+    t_ini = parse_time(ini_norm)
+    t_fim = parse_time(fim_norm)
+    if t_fim > t_ini:
+        return ini_norm, fim_norm
+
+    dt_base = datetime(2000, 1, 1, t_ini.hour, t_ini.minute, t_ini.second)
+    dur_min = max(15, int(duracao_padrao_min or 60))
+    dt_fim = dt_base + timedelta(minutes=dur_min)
+    limite = datetime(2000, 1, 1, 23, 59, 0)
+    if dt_fim > limite:
+        dt_fim = limite
+    if dt_fim <= dt_base:
+        dt_base = datetime(2000, 1, 1, 23, 0, 0)
+        dt_fim = limite
+    return dt_base.strftime("%H:%M"), dt_fim.strftime("%H:%M")
+
+
+_RE_EMAIL_BASICO = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+
+
+def email_parece_valido(email: str) -> bool:
+    """Verifica formato mínimo 'usuario@dominio.ext' sem espaços."""
+    return bool(_RE_EMAIL_BASICO.fullmatch(str(email or "").strip()))
 
 
 def parse_percentage(val: Any) -> float:

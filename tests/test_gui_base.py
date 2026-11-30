@@ -295,7 +295,7 @@ class TestGuiBase(unittest.TestCase):
             motivo_atual="",
             ja_justificado=False,
         )
-        self.assertEqual(dlg.txt_tempo.text(), "4:00:00")
+        self.assertEqual(dlg.txt_tempo.text(), "04:00:00")
         dlg.txt_tempo.setText("03:30:00")
         dlg.txt_motivo.setText("Missão institucional")
         dlg._ao_confirmar()
@@ -303,6 +303,12 @@ class TestGuiBase(unittest.TestCase):
         self.assertFalse(dlg.remover_solicitado)
         self.assertEqual(dlg.obter_tempo_segundos(), 3 * 3600 + 30 * 60)
         self.assertEqual(dlg.obter_motivo(), "Missão institucional")
+
+        # Tentativa de definir tempo zero ou letras é automaticamente ajustada para >= 00:00:01
+        dlg.txt_tempo.setText("00:00:00")
+        self.assertGreaterEqual(dlg.obter_tempo_segundos(), 1)
+        dlg.txt_tempo.setText("abc")
+        self.assertGreaterEqual(dlg.obter_tempo_segundos(), 1)
 
         dlg_rem = _DialogJustificativa(
             nome_participante="BRUNO SOUZA",
@@ -718,6 +724,121 @@ class TestGuiBase(unittest.TestCase):
         self.app.processEvents()
         h_expandido = janela.tab_config.txt_corpo_email.height()
         self.assertGreater(h_expandido, h_inicial + 150)
+
+        janela.close()
+
+    def test_campos_guiados_impedem_digitacao_invalida_e_autocorrigem(self):
+        from PySide6.QtCore import QDate, QEvent
+        from PySide6.QtGui import QFocusEvent
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QMessageBox
+        from core.config import (
+            corrigir_data_automatica,
+            corrigir_horario_automatico,
+            corrigir_intervalo_horarios,
+        )
+        from gui.tabs.tab_relatorio import _DialogJustificativa
+        from gui.widgets.date_input import CampoDataWidget
+        from gui.widgets.email_input import CampoEmailLineEdit
+        from gui.widgets.time_input import CampoHorarioLineEdit
+
+        # 1. Regras de autocorreção pura
+        self.assertEqual(corrigir_data_automatica("35/15/2026"), "31/12/2026")
+        self.assertEqual(corrigir_data_automatica("31/02/2026"), "28/02/2026")
+        self.assertEqual(corrigir_data_automatica("29/02/2024"), "29/02/2024")
+        self.assertEqual(corrigir_data_automatica("00/00/2026"), "01/01/2026")
+        self.assertEqual(corrigir_data_automatica("abc", fallback="10/08/2026"), "10/08/2026")
+
+        self.assertEqual(corrigir_horario_automatico("25:75"), "23:59")
+        self.assertEqual(corrigir_horario_automatico("9999"), "23:59")
+        self.assertEqual(corrigir_horario_automatico("08:"), "08:00")
+        self.assertEqual(corrigir_horario_automatico("830"), "08:30")
+        self.assertEqual(corrigir_horario_automatico("abc", fallback="08:00"), "08:00")
+        self.assertEqual(corrigir_intervalo_horarios("14:00", "12:00", duracao_padrao_min=240), ("14:00", "18:00"))
+
+        # 2. Simulação de digitação humana com letras e valores absurdos
+        campo_hora = CampoHorarioLineEdit()
+        campo_hora.show()
+        self.app.processEvents()
+        QTest.keyClicks(campo_hora, "abc830")
+        self.assertEqual(campo_hora.text(), "08:30")
+        campo_hora.clear()
+        QTest.keyClicks(campo_hora, "xyz2590")
+        campo_hora.corrigir_agora()
+        self.assertEqual(campo_hora.text(), "23:59")
+        campo_hora.close()
+
+        campo_data = CampoDataWidget()
+        campo_data.show()
+        self.app.processEvents()
+        QTest.keyClicks(campo_data.line_edit, "abc31022026")
+        self.assertEqual(campo_data.text(), "28/02/2026")
+        campo_data.close()
+
+        campo_email = CampoEmailLineEdit()
+        campo_email.show()
+        self.app.processEvents()
+        QTest.keyClicks(campo_email, "joao silva!@anm.gov.br")
+        self.assertEqual(campo_email.text(), "joaosilva@anm.gov.br")
+        campo_email.close()
+
+        dlg_just = _DialogJustificativa("ALICE", "Dia 1", tempo_sugerido_seg=3600)
+        dlg_just.show()
+        self.app.processEvents()
+        QTest.keyClicks(dlg_just.txt_tempo, "abcdef")
+        self.assertEqual(dlg_just.obter_tempo_segundos(), 3600)
+        dlg_just.close()
+
+        # 3. Fluxo integrado na janela sem exibir QMessageBox.warning ao editar errado
+        raiz = self.temp_dir / "raiz_guiado"
+        staging = self.temp_dir / "staging_guiado"
+        staging.mkdir()
+        arq_d1 = staging / "dia_1.csv"
+        arq_d1.write_text(
+            "1. Resumo\n"
+            "Hora de início\t9/21/26, 8:00:00 AM\n"
+            "Hora de término\t9/21/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\nNome\tEmail\tDuração da Reunião\n",
+            encoding="utf-16",
+        )
+
+        janela = MainWindow(raiz_dados=raiz)
+        janela.acao_novo_curso("Curso Guiado ANM")
+        janela.tab_arquivos._ao_importar_presencas([str(arq_d1)])
+
+        with patch.object(QMessageBox, "warning", side_effect=lambda _p, t, m: self.fail(f"WARN inesperado: {t}: {m}")):
+            # Ao mudar início de 08:00 para 14:00 (com fim em 12:00), ajusta intervalo para 14:00-18:00 automaticamente
+            tbl = janela.tab_arquivos.tabela_encontros
+            tbl.item(0, 4).setText("14:00")
+            self.assertEqual(tbl.item(0, 4).text(), "14:00")
+            self.assertEqual(tbl.item(0, 5).text(), "18:00")
+
+            # Em lote invertido, ajusta fim automaticamente para manter intervalo válido
+            janela.tab_arquivos.txt_todos_ini.setText("25:70")
+            janela.tab_arquivos.txt_todos_fim.setText("09:00")
+            janela.tab_arquivos._ao_aplicar_todos()
+            self.assertEqual(janela.tab_arquivos.txt_todos_ini.text(), "23:00")
+            self.assertEqual(janela.tab_arquivos.txt_todos_fim.text(), "23:59")
+
+            # Na Aba 2: calendário de Data Fim bloqueia anteriores à Data Início e corrigir ao sair ajusta para Início
+            janela.tab_config.txt_data_inicio.setText("20/09/2026")
+            janela.tab_config.txt_data_fim.abrir_calendario()
+            self.assertEqual(janela.tab_config.txt_data_fim._calendario.minimumDate(), QDate(2026, 9, 20))
+            janela.tab_config.txt_data_fim._popup.hide()
+
+            janela.tab_config.txt_data_fim.setText("10/09/2026")
+            janela.tab_config.txt_data_fim._ao_finalizar_edicao()
+            self.assertEqual(janela.tab_config.txt_data_fim.text(), "20/09/2026")
+
+            # E-mails ignorados normalizam ao sair do campo e corpo vazio desabilita salvar para evitar alerta
+            janela.tab_config.txt_ignorar_emails.setPlainText("Apoio <apoio@anm.gov.br>, apoio@anm.gov.br")
+            janela.tab_config.txt_ignorar_emails.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
+            self.assertEqual(janela.tab_config.txt_ignorar_emails.toPlainText(), "apoio@anm.gov.br")
+
+            janela.tab_config.txt_corpo_email.setPlainText("")
+            self.assertFalse(janela.tab_config.btn_salvar.isEnabled())
 
         janela.close()
 

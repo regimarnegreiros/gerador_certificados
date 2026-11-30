@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QStyledItemDelegate,
@@ -23,7 +22,12 @@ from PySide6.QtWidgets import (
 )
 
 from core.app_paths import obter_pasta_entrada_curso
-from core.config import CursoConfig, format_time_str, parse_time
+from core.config import (
+    CursoConfig,
+    corrigir_horario_automatico,
+    corrigir_intervalo_horarios,
+    parse_time,
+)
 from core.cursos_repo import (
     aplicar_horario_para_todos_encontros,
     atualizar_horario_encontro,
@@ -35,26 +39,35 @@ from core.cursos_repo import (
 )
 from core.presenca import segundos_em_formato_hh_mm_ss
 from core.validator import listar_arquivos_validos
-from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo
+from gui.theme import ajustar_colunas_tabela
 from gui.widgets.drop_zone import DropZoneWidget
+from gui.widgets.time_input import CampoHorarioLineEdit
 
 
 class _HorarioItemDelegate(QStyledItemDelegate):
-    """Permite digitação livre e normaliza automaticamente para HH:MM ao confirmar célula."""
+    """Impede caracteres inválidos nas células de horário e ajusta para HH:MM."""
 
     def createEditor(self, parent, option, index):
-        editor = QLineEdit(parent)
-        editor.setPlaceholderText("Ex: 8, 830 ou 08:30")
-        editor.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        return editor
+        return CampoHorarioLineEdit(
+            placeholder="HH:MM",
+            permitir_vazio=True,
+            alinhamento=Qt.AlignmentFlag.AlignCenter,
+            parent=parent,
+        )
+
+    def setEditorData(self, editor, index):
+        val = str(index.data(Qt.ItemDataRole.EditRole) or "").strip()
+        if isinstance(editor, CampoHorarioLineEdit):
+            editor.setText(val)
+            editor.registrar_valor_valido(val)
 
     def setModelData(self, editor, model, index):
-        texto = editor.text().strip() if isinstance(editor, QLineEdit) else ""
-        if texto:
-            try:
-                texto = format_time_str(parse_time(texto))
-            except Exception:
-                pass
+        anterior = str(index.data(Qt.ItemDataRole.UserRole) or "").strip()
+        if isinstance(editor, CampoHorarioLineEdit):
+            bruto = editor.text().strip()
+            texto = corrigir_horario_automatico(bruto, fallback=anterior) if bruto else ""
+        else:
+            texto = ""
         model.setData(index, texto, Qt.ItemDataRole.EditRole)
 
 
@@ -140,16 +153,10 @@ class TabArquivosWidget(QWidget):
         lote_enc = QHBoxLayout()
         lbl_lote = QLabel("Aplicar horário em lote:")
         lbl_lote.setProperty("class", "MutedText")
-        self.txt_todos_ini = QLineEdit()
-        self.txt_todos_ini.setPlaceholderText("Ex: 8 ou 08:00")
+        self.txt_todos_ini = CampoHorarioLineEdit(placeholder="HH:MM (ex: 08:00)")
         self.txt_todos_ini.setFixedWidth(145)
-        self.txt_todos_ini.editingFinished.connect(lambda: self._normalizar_campo_lote(self.txt_todos_ini))
-        self.txt_todos_ini.textChanged.connect(lambda _t: aplicar_estado_validacao_campo(self.txt_todos_ini, ""))
-        self.txt_todos_fim = QLineEdit()
-        self.txt_todos_fim.setPlaceholderText("Ex: 12 ou 12:00")
+        self.txt_todos_fim = CampoHorarioLineEdit(placeholder="HH:MM (ex: 12:00)")
         self.txt_todos_fim.setFixedWidth(145)
-        self.txt_todos_fim.editingFinished.connect(lambda: self._normalizar_campo_lote(self.txt_todos_fim))
-        self.txt_todos_fim.textChanged.connect(lambda _t: aplicar_estado_validacao_campo(self.txt_todos_fim, ""))
 
         self.btn_aplicar_todos = QPushButton("Aplicar a todos")
         self.btn_aplicar_todos.clicked.connect(self._ao_aplicar_todos)
@@ -163,7 +170,7 @@ class TabArquivosWidget(QWidget):
 
         lbl_dica_h = QLabel(
             "Os horários vêm pré-preenchidos da Seção 1 (Resumo). "
-            "Clique nas células para editar digitando livremente (ex: 8, 830, 8h30 ou 08:30) — o formato HH:MM é ajustado automaticamente."
+            "Digite no padrão HH:MM (ex.: 08:30) ou use as setas ↑/↓ — letras são bloqueadas e intervalos/limites são ajustados automaticamente."
         )
         lbl_dica_h.setProperty("class", "MutedText")
         lbl_dica_h.setWordWrap(True)
@@ -335,59 +342,63 @@ class TabArquivosWidget(QWidget):
             return
 
         nome_arq = arq_item.text().strip()
-        h_ini = ini_item.text().strip()
-        h_fim = fim_item.text().strip()
+        ant_ini = str(ini_item.data(Qt.ItemDataRole.UserRole) or "")
+        ant_fim = str(fim_item.data(Qt.ItemDataRole.UserRole) or "")
+        h_ini_raw = ini_item.text().strip()
+        h_fim_raw = fim_item.text().strip()
 
-        try:
-            cfg_novo = atualizar_horario_encontro(self._pasta_curso, nome_arq, h_ini, h_fim)
-            self._cfg = cfg_novo
-            # Atualiza valores normalizados e backup em UserRole
-            enc_atual = next((e for e in cfg_novo.encontros if e.arquivo == nome_arq), None)
-            if enc_atual is not None:
-                self._preenchendo_tabela = True
-                try:
-                    ini_item.setText(enc_atual.horario_inicio)
-                    ini_item.setData(Qt.ItemDataRole.UserRole, enc_atual.horario_inicio)
-                    fim_item.setText(enc_atual.horario_fim)
-                    fim_item.setData(Qt.ItemDataRole.UserRole, enc_atual.horario_fim)
-                finally:
-                    self._preenchendo_tabela = False
-            self.curso_atualizado.emit(cfg_novo)
-            self.log_solicitado.emit("info", f"Horário atualizado para '{nome_arq}': {h_ini or '-'} às {h_fim or '-'}")
-        except Exception as exc:
-            QMessageBox.warning(self, "Horário inválido", str(exc))
+        h_ini = corrigir_horario_automatico(h_ini_raw, fallback=ant_ini) if h_ini_raw else ""
+        h_fim = corrigir_horario_automatico(h_fim_raw, fallback=ant_fim) if h_fim_raw else ""
+
+        duracao_min = 60
+        if item.column() == 4 and ant_ini and ant_fim:
+            try:
+                t1 = parse_time(ant_ini)
+                t2 = parse_time(ant_fim)
+                diff = (t2.hour * 60 + t2.minute) - (t1.hour * 60 + t1.minute)
+                if diff >= 15:
+                    duracao_min = diff
+            except Exception:
+                pass
+
+        h_ini_corr, h_fim_corr = corrigir_intervalo_horarios(h_ini, h_fim, duracao_padrao_min=duracao_min)
+
+        cfg_novo = atualizar_horario_encontro(self._pasta_curso, nome_arq, h_ini_corr, h_fim_corr)
+        self._cfg = cfg_novo
+        enc_atual = next((e for e in cfg_novo.encontros if e.arquivo == nome_arq), None)
+        if enc_atual is not None:
             self._preenchendo_tabela = True
             try:
-                anterior = item.data(Qt.ItemDataRole.UserRole) or ""
-                item.setText(anterior)
+                ini_item.setText(enc_atual.horario_inicio)
+                ini_item.setData(Qt.ItemDataRole.UserRole, enc_atual.horario_inicio)
+                fim_item.setText(enc_atual.horario_fim)
+                fim_item.setData(Qt.ItemDataRole.UserRole, enc_atual.horario_fim)
             finally:
                 self._preenchendo_tabela = False
+        self.curso_atualizado.emit(cfg_novo)
+        self.log_solicitado.emit(
+            "info",
+            f"Horário atualizado para '{nome_arq}': {h_ini_corr or '-'} às {h_fim_corr or '-'}",
+        )
 
-    def _normalizar_campo_lote(self, campo: QLineEdit) -> None:
-        texto = campo.text().strip()
-        if not texto:
-            aplicar_estado_validacao_campo(campo, "")
-            return
-        try:
-            campo.setText(format_time_str(parse_time(texto)))
-            aplicar_estado_validacao_campo(campo, "")
-        except Exception as exc:
-            aplicar_estado_validacao_campo(campo, "invalid", str(exc))
+    def _normalizar_campo_lote(self, campo: CampoHorarioLineEdit) -> None:
+        campo.corrigir_agora()
 
     def _ao_aplicar_todos(self) -> None:
         if self._pasta_curso is None:
             return
-        self._normalizar_campo_lote(self.txt_todos_ini)
-        self._normalizar_campo_lote(self.txt_todos_fim)
-        h_ini = self.txt_todos_ini.text().strip()
-        h_fim = self.txt_todos_fim.text().strip()
-        try:
-            cfg_novo = aplicar_horario_para_todos_encontros(self._pasta_curso, h_ini, h_fim)
-            self.carregar_curso(self._pasta_curso, cfg_novo)
-            self.curso_atualizado.emit(cfg_novo)
-            self.log_solicitado.emit("sucesso", f"Horário ({h_ini or '-'} às {h_fim or '-'}) aplicado a todos os encontros.")
-        except Exception as exc:
-            QMessageBox.warning(self, "Horário inválido", str(exc))
+        h_ini = self.txt_todos_ini.corrigir_agora()
+        h_fim = self.txt_todos_fim.corrigir_agora()
+        h_ini_corr, h_fim_corr = corrigir_intervalo_horarios(h_ini, h_fim, duracao_padrao_min=60)
+        if h_ini_corr != h_ini:
+            self.txt_todos_ini.setText(h_ini_corr)
+        if h_fim_corr != h_fim:
+            self.txt_todos_fim.setText(h_fim_corr)
+
+        cfg_novo = aplicar_horario_para_todos_encontros(self._pasta_curso, h_ini_corr, h_fim_corr)
+        self.carregar_curso(self._pasta_curso, cfg_novo)
+        self.curso_atualizado.emit(cfg_novo)
+        self.log_solicitado.emit("sucesso", f"Horário ({h_ini_corr or '-'} às {h_fim_corr or '-'}) aplicado a todos os encontros.")
 
     def _ao_recalcular_resumos(self) -> None:
         if self._pasta_curso is None:

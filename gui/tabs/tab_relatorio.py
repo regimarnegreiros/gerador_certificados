@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from core.app_paths import obter_pasta_saida_curso
 from core.caminhos import esvaziar_pasta, reduzir_nome_curso_para_arquivo, sanitizar_nome_arquivo
-from core.config import ConfigValidationError, CursoConfig, format_time_str, obter_configuracao, parse_time
+from core.config import ConfigValidationError, CursoConfig, obter_configuracao
 from core.cursos_repo import (
     calcular_tempo_sugerido_encontro,
     remover_justificativa,
@@ -37,11 +37,11 @@ from core.cursos_repo import (
 from core.presenca import (
     carregar_matriz_presencas,
     gerar_relatorio,
-    segundos_em_formato_digital,
 )
 from core.validator import ValidationError, validar_estrutura_curso
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
 from gui.theme import ajustar_colunas_tabela
+from gui.widgets.time_input import CampoDuracaoTimeEdit
 from gui.workers import BaseTaskWorker
 
 
@@ -70,14 +70,19 @@ class _DialogJustificativa(QDialog):
         layout.addWidget(lbl_info)
 
         form = QFormLayout()
-        self.txt_tempo = QLineEdit(segundos_em_formato_digital(max(0, tempo_sugerido_seg)))
-        self.txt_tempo.setPlaceholderText("HH:MM:SS (ex: 04:00:00)")
+        self.txt_tempo = CampoDuracaoTimeEdit(segundos_iniciais=tempo_sugerido_seg)
+        self.txt_tempo.setMinimumWidth(140)
         self.txt_motivo = QLineEdit(motivo_atual)
         self.txt_motivo.setPlaceholderText("Opcional (ex: Atestado médico, missão institucional)")
 
         form.addRow("Tempo a abonar (HH:MM:SS):", self.txt_tempo)
         form.addRow("Motivo / Observação:", self.txt_motivo)
         layout.addLayout(form)
+
+        lbl_dica_tempo = QLabel("Use apenas dígitos ou as setas ↑/↓ para ajustar horas, minutos e segundos (mínimo 00:00:01).")
+        lbl_dica_tempo.setProperty("class", "MutedText")
+        lbl_dica_tempo.setWordWrap(True)
+        layout.addWidget(lbl_dica_tempo)
 
         botoes_box = QHBoxLayout()
         if ja_justificado:
@@ -104,17 +109,10 @@ class _DialogJustificativa(QDialog):
         self.accept()
 
     def _ao_confirmar(self) -> None:
-        try:
-            segs = self.obter_tempo_segundos()
-            if segs <= 0:
-                raise ValueError("Informe um tempo maior que zero.")
-            self.accept()
-        except Exception as exc:
-            QMessageBox.warning(self, "Tempo inválido", str(exc))
+        self.accept()
 
     def obter_tempo_segundos(self) -> int:
-        t = parse_time(self.txt_tempo.text().strip())
-        return t.hour * 3600 + t.minute * 60 + t.second
+        return self.txt_tempo.obter_segundos()
 
     def obter_motivo(self) -> str:
         return self.txt_motivo.text().strip()

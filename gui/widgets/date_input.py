@@ -1,9 +1,10 @@
 """
-Campo de entrada de data flexível: permite digitação livre (com formatação automática
-para DD/MM/AAAA ao sair do campo) ou seleção rápida em calendário popup.
+Campo de entrada de data guiado: bloqueia caracteres estranhos na digitação,
+formata automaticamente no padrão DD/MM/AAAA, corrige dias/meses impossíveis
+e oferece seletor em calendário popup.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from PySide6.QtCore import QDate, QLocale, QSize, Qt, Signal
@@ -12,19 +13,73 @@ from PySide6.QtWidgets import (
     QCalendarWidget,
     QFrame,
     QHBoxLayout,
-    QLineEdit,
     QPushButton,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from core.config import normalizar_data_flexivel, parse_date
+from core.config import corrigir_data_automatica, normalizar_data_flexivel, parse_date
 from gui.theme import _resolver_pasta_assets_gui, aplicar_estado_validacao_campo
+from gui.widgets.masked_line_edit import CampoMascaradoBase
+
+
+class _DataLineEdit(CampoMascaradoBase):
+    """QLineEdit guiado para DD/MM/AAAA com bloqueio de letras e ajuste de calendário."""
+
+    def __init__(self, permitir_vazio: bool = False, fallback_fn: Optional[Callable[[], str]] = None, parent=None):
+        self._fallback_fn_ext = fallback_fn
+        super().__init__(
+            separador="/",
+            separadores_alternativos=("-", "."),
+            max_digitos=8,
+            corrigir_fn=self._corrigir_com_fallback,
+            permitir_vazio=permitir_vazio,
+            passo_fn=self._incrementar_dias,
+            parent=parent,
+        )
+
+    def definir_fallback_fn(self, fn: Optional[Callable[[], str]]) -> None:
+        self._fallback_fn_ext = fn
+
+    def _corrigir_com_fallback(self, texto: str, ultimo_valido: str) -> str:
+        fb = ultimo_valido
+        if not fb and self._fallback_fn_ext is not None:
+            fb = self._fallback_fn_ext().strip()
+        return corrigir_data_automatica(texto, fallback=fb)
+
+    def _incrementar_dias(self, direcao: int) -> None:
+        atual = self.corrigir_agora()
+        if not atual:
+            fb = self._fallback_fn_ext().strip() if self._fallback_fn_ext is not None else ""
+            base = parse_date(normalizar_data_flexivel(fb)) if fb else datetime.now()
+        else:
+            base = parse_date(atual) + timedelta(days=direcao)
+        novo = base.strftime("%d/%m/%Y")
+        self._aplicar_texto_com_cursor(novo, len(novo))
+        self.registrar_valor_valido(novo)
+
+    def _formatar_digitos(self, digitos: str, preservar_barra_final: bool = False) -> str:
+        d = digitos[:8]
+        if not d:
+            return ""
+        if len(d) == 1:
+            return d
+        dd = max(1, min(31, int(d[:2])))
+        if len(d) == 2:
+            return f"{dd:02d}/"
+        if len(d) == 3:
+            return f"{dd:02d}/{d[2]}"
+        mm = max(1, min(12, int(d[2:4])))
+        if len(d) == 4:
+            return f"{dd:02d}/{mm:02d}/"
+        if len(d) < 8:
+            return f"{dd:02d}/{mm:02d}/{d[4:]}"
+        return self._corrigir_com_fallback(f"{dd:02d}/{mm:02d}/{d[4:8]}", self._ultimo_valido)
 
 
 class CampoDataWidget(QWidget):
-    """Campo de data DD/MM/AAAA com digitação flexível e seletor em calendário."""
+    """Campo de data DD/MM/AAAA com digitação protegida, autocorreção e calendário."""
 
     textChanged = Signal(str)
     editingFinished = Signal()
@@ -38,6 +93,7 @@ class CampoDataWidget(QWidget):
         super().__init__(parent)
         self._permitir_vazio = permitir_vazio
         self._fallback_data_fn: Optional[Callable[[], str]] = None
+        self._data_minima_fn: Optional[Callable[[], str]] = None
         self._popup: Optional[QFrame] = None
         self._calendario: Optional[QCalendarWidget] = None
 
@@ -45,7 +101,7 @@ class CampoDataWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        self.line_edit = QLineEdit()
+        self.line_edit = _DataLineEdit(permitir_vazio=permitir_vazio, parent=self)
         self.line_edit.setPlaceholderText(placeholder)
         self.line_edit.textChanged.connect(self.textChanged.emit)
         self.line_edit.editingFinished.connect(self._ao_finalizar_edicao)
@@ -80,19 +136,48 @@ class CampoDataWidget(QWidget):
     def definir_fallback_data(self, fn: Callable[[], str]) -> None:
         """Define função que retorna uma data de referência caso o campo esteja vazio."""
         self._fallback_data_fn = fn
+        self.line_edit.definir_fallback_fn(fn)
+
+    def definir_data_minima(self, fn: Callable[[], str]) -> None:
+        """Define data mínima permitida (bloqueia anteriores no calendário e ajusta ao sair)."""
+        self._data_minima_fn = fn
 
     def definir_estado_validacao(self, estado: str, mensagem: str = "") -> None:
         aplicar_estado_validacao_campo(self.line_edit, estado, mensagem)
 
+    def _obter_data_minima_qdate(self) -> Optional[QDate]:
+        if self._data_minima_fn is None:
+            return None
+        raw = self._data_minima_fn().strip()
+        if not raw:
+            return None
+        try:
+            dt = parse_date(normalizar_data_flexivel(raw))
+            return QDate(dt.year, dt.month, dt.day)
+        except Exception:
+            return None
+
+    def _aplicar_limite_minimo_texto(self, texto: str) -> str:
+        limpo = texto.strip()
+        if not limpo:
+            return ""
+        qmin = self._obter_data_minima_qdate()
+        if qmin is None:
+            return limpo
+        try:
+            dt = parse_date(limpo)
+            dt_min = datetime(qmin.year(), qmin.month(), qmin.day())
+            if dt < dt_min:
+                ajustado = dt_min.strftime("%d/%m/%Y")
+                self.line_edit.setText(ajustado)
+                return ajustado
+        except Exception:
+            pass
+        return limpo
+
     def _ao_finalizar_edicao(self) -> None:
-        bruto = self.line_edit.text().strip()
-        if bruto:
-            try:
-                norm = normalizar_data_flexivel(bruto)
-                if norm != bruto:
-                    self.line_edit.setText(norm)
-            except ValueError:
-                pass
+        corrigido = self.line_edit.corrigir_agora()
+        self._aplicar_limite_minimo_texto(corrigido)
         self.editingFinished.emit()
 
     def _garantir_popup(self) -> None:
@@ -147,15 +232,26 @@ class CampoDataWidget(QWidget):
                 continue
             try:
                 dt = parse_date(normalizar_data_flexivel(cand))
-                return QDate(dt.year, dt.month, dt.day)
+                q = QDate(dt.year, dt.month, dt.day)
+                qmin = self._obter_data_minima_qdate()
+                if qmin is not None and q < qmin:
+                    return qmin
+                return q
             except Exception:
                 continue
         hoje = datetime.now()
-        return QDate(hoje.year, hoje.month, hoje.day)
+        q = QDate(hoje.year, hoje.month, hoje.day)
+        qmin = self._obter_data_minima_qdate()
+        if qmin is not None and q < qmin:
+            return qmin
+        return q
 
     def abrir_calendario(self) -> None:
         self._garantir_popup()
         assert self._popup is not None and self._calendario is not None
+
+        qmin = self._obter_data_minima_qdate()
+        self._calendario.setMinimumDate(qmin if qmin is not None else QDate(1900, 1, 1))
 
         qdate = self._resolver_qdate_inicial()
         self._calendario.setSelectedDate(qdate)
@@ -167,13 +263,19 @@ class CampoDataWidget(QWidget):
         self._popup.show()
 
     def _ao_selecionar_no_calendario(self, qdate: QDate) -> None:
-        self.line_edit.setText(qdate.toString("dd/MM/yyyy"))
+        qmin = self._obter_data_minima_qdate()
+        if qmin is not None and qdate < qmin:
+            qdate = qmin
+        texto = qdate.toString("dd/MM/yyyy")
+        self.line_edit.setText(texto)
+        self.line_edit.registrar_valor_valido(texto)
         if self._popup is not None:
             self._popup.hide()
         self.editingFinished.emit()
 
     def _ao_limpar_data(self) -> None:
         self.line_edit.setText("")
+        self.line_edit.registrar_valor_valido("")
         if self._popup is not None:
             self._popup.hide()
         self.editingFinished.emit()

@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -27,11 +26,12 @@ from PySide6.QtWidgets import (
 from core.app_paths import obter_pasta_saida_curso
 from core.caminhos import existe_com_fallback
 from core.certificados import carregar_relatorio_presenca, filtrar_aptos
-from core.config import ConfigValidationError, CursoConfig, obter_configuracao
+from core.config import ConfigValidationError, CursoConfig, email_parece_valido, obter_configuracao
 from core.emails import enviar_email_teste, enviar_todos_emails, localizar_certificado_pdf
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import ajustar_colunas_tabela
+from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo
+from gui.widgets.email_input import CampoEmailLineEdit
 from gui.workers import BaseTaskWorker
 
 
@@ -68,17 +68,26 @@ class TabEmailsWidget(QWidget):
         linha_tst = QHBoxLayout()
         self.cmb_participante_teste = QComboBox()
         self.cmb_participante_teste.setMinimumWidth(260)
+        self.cmb_participante_teste.currentIndexChanged.connect(self._atualizar_estado_teste)
 
-        self.txt_email_manual = QLineEdit()
-        self.txt_email_manual.setPlaceholderText("E-mail alternativo de teste (opcional)")
+        self.txt_email_manual = CampoEmailLineEdit(placeholder="E-mail alternativo (opcional)")
+        self.txt_email_manual.setMinimumWidth(220)
+        self.txt_email_manual.textChanged.connect(lambda _t: self._atualizar_estado_teste(finalizado=False))
+        self.txt_email_manual.editingFinished.connect(lambda: self._atualizar_estado_teste(finalizado=True))
 
         self.btn_teste_outlook = QPushButton("Abrir Rascunho de Teste no Outlook")
         self.btn_teste_outlook.clicked.connect(self.acao_teste_outlook)
 
-        linha_tst.addWidget(self.cmb_participante_teste, 3)
+        linha_tst.addWidget(self.cmb_participante_teste, 2)
         linha_tst.addWidget(self.txt_email_manual, 2)
         linha_tst.addWidget(self.btn_teste_outlook)
         tst_v.addLayout(linha_tst)
+
+        self.lbl_aviso_email_teste = QLabel("")
+        self.lbl_aviso_email_teste.setProperty("class", "MutedText")
+        self.lbl_aviso_email_teste.setWordWrap(True)
+        self.lbl_aviso_email_teste.setVisible(False)
+        tst_v.addWidget(self.lbl_aviso_email_teste)
         layout.addWidget(card_teste)
 
         # Card 2: Disparo em massa e auditoria pré-envio
@@ -191,8 +200,11 @@ class TabEmailsWidget(QWidget):
                 f"Sem e-mail: {sem_email}  |  Sem PDF gerado: {sem_pdf}"
             )
             pode_enviar = total > 0 and prontos > 0
-            self.btn_teste_outlook.setEnabled(total > 0)
             self.btn_enviar_todos.setEnabled(pode_enviar)
+            self._atualizar_estado_teste(finalizado=False)
+
+        if caminho_rel is None:
+            self._atualizar_estado_teste(finalizado=False)
 
         logs_envio = sorted(
             [f for f in listar_arquivos_validos(pasta_logs, (".xlsx",)) if f.name.startswith("log_envio_")],
@@ -204,6 +216,46 @@ class TabEmailsWidget(QWidget):
         self.lbl_log.setText(
             f"Último log: {self._ultimo_log.name}" if self._ultimo_log else "Nenhum log de envio registrado."
         )
+
+    def _atualizar_estado_teste(self, *_args, finalizado: bool = False) -> None:
+        if self._df_aptos.empty or self.cmb_participante_teste.count() == 0:
+            aplicar_estado_validacao_campo(self.txt_email_manual, "")
+            self.lbl_aviso_email_teste.setText("")
+            self.lbl_aviso_email_teste.setVisible(False)
+            self.btn_teste_outlook.setEnabled(False)
+            return
+
+        manual = self.txt_email_manual.text().strip()
+        dados_sel = self.cmb_participante_teste.currentData() or {}
+        email_sel = str(dados_sel.get("email", "") or "").strip()
+
+        if manual:
+            if email_parece_valido(manual):
+                aplicar_estado_validacao_campo(self.txt_email_manual, "")
+                self.lbl_aviso_email_teste.setText("")
+                self.lbl_aviso_email_teste.setVisible(False)
+                self.btn_teste_outlook.setEnabled(True)
+            else:
+                estado = "invalid" if finalizado else "warning"
+                msg = "Digite um e-mail completo no padrão nome@dominio.com (ou deixe o campo em branco)."
+                aplicar_estado_validacao_campo(self.txt_email_manual, estado, msg)
+                self.lbl_aviso_email_teste.setStyleSheet("color: #C62828; font-size: 9pt;" if finalizado else "color: #B45309; font-size: 9pt;")
+                self.lbl_aviso_email_teste.setText(msg)
+                self.lbl_aviso_email_teste.setVisible(True)
+                self.btn_teste_outlook.setEnabled(False)
+        else:
+            aplicar_estado_validacao_campo(self.txt_email_manual, "")
+            if not email_sel:
+                self.lbl_aviso_email_teste.setStyleSheet("color: #B45309; font-size: 9pt;")
+                self.lbl_aviso_email_teste.setText(
+                    "Participante selecionado não possui e-mail cadastrado; preencha o campo alternativo acima para testar."
+                )
+                self.lbl_aviso_email_teste.setVisible(True)
+                self.btn_teste_outlook.setEnabled(False)
+            else:
+                self.lbl_aviso_email_teste.setText("")
+                self.lbl_aviso_email_teste.setVisible(False)
+                self.btn_teste_outlook.setEnabled(True)
 
     def _adicionar_linha_status(self, reg: Dict[str, Any]) -> None:
         row = self.tabela_envio.rowCount()
