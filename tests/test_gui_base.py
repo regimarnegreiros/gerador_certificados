@@ -978,6 +978,15 @@ class TestGuiBase(unittest.TestCase):
                 ign.obter_emails(),
                 ["apoio@anm.gov.br", "marcia@anm.gov.br", "carlos.pereira@anm.gov.br"],
             )
+            # Tabela de ignorados exibe coluna Nome e E-mail juntos
+            self.assertEqual(ign.tabela.columnCount(), 3)
+            self.assertEqual(ign.tabela.item(1, 0).text(), "MARCIA ALVES")
+            self.assertEqual(ign.tabela.item(1, 1).text(), "marcia@anm.gov.br")
+            self.assertEqual(ign.tabela.item(2, 0).text(), "CARLOS PEREIRA")
+            self.assertEqual(ign.tabela.item(2, 1).text(), "carlos.pereira@anm.gov.br")
+            ign.adicionar_email("visitante@externo.org")
+            self.assertIn("não encontrado", ign.tabela.item(3, 0).text().lower())
+            self.assertEqual(ign.tabela.item(3, 1).text(), "visitante@externo.org")
 
         janela.close()
 

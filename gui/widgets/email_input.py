@@ -448,6 +448,19 @@ class _DialogSelecionarDasListas(QDialog):
         return [e for e in ordem if e in self._marcados]
 
 
+def _extrair_nome_e_email_mapa(texto_bruto: str) -> Dict[str, str]:
+    """Extrai pares email -> nome quando informado no formato 'Nome <email>'."""
+    mapa: Dict[str, str] = {}
+    for trecho in re.split(r"[,;\n]+", str(texto_bruto or "")):
+        m = re.search(r"^(.*?)\s*<([^>]+)>", trecho.strip())
+        if m:
+            nome = " ".join(m.group(1).split()).strip(" \"'")
+            email = _extrair_email_limpo(m.group(2))
+            if nome and email_parece_valido(email):
+                mapa[email] = nome
+    return mapa
+
+
 class ListaEmailsIgnoradosWidget(QWidget):
     """Lista guiada de e-mails ignorados com inclusão individual, por listas e em lote."""
 
@@ -456,6 +469,7 @@ class ListaEmailsIgnoradosWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._emails: List[str] = []
+        self._nomes_cache: Dict[str, str] = {}
         self._fornecedor_participantes: Optional[Callable[[], List[Dict[str, Any]]]] = None
         self._construir_ui()
 
@@ -520,15 +534,17 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.lbl_vazio.setProperty("class", "MutedText")
         layout.addWidget(self.lbl_vazio)
 
-        self.tabela = QTableWidget(0, 2)
-        self.tabela.horizontalHeader().setVisible(False)
+        self.tabela = QTableWidget(0, 3)
+        self.tabela.setHorizontalHeaderLabels(["Nome", "E-mail", "Ação"])
+        self.tabela.horizontalHeader().setVisible(True)
         self.tabela.verticalHeader().setVisible(False)
         self.tabela.setAlternatingRowColors(True)
         self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabela.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.tabela.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.tabela.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.tabela.setColumnWidth(1, 88)
+        self.tabela.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.tabela.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.tabela.setColumnWidth(2, 96)
         self.tabela.setVisible(False)
         layout.addWidget(self.tabela)
 
@@ -610,6 +626,11 @@ class ListaEmailsIgnoradosWidget(QWidget):
             if self._fornecedor_participantes is not None
             else []
         )
+        for p in participantes:
+            em = str(p.get("email", "")).strip().lower()
+            nm = str(p.get("nome", "")).strip()
+            if em and nm:
+                self._nomes_cache[em] = nm
         dlg = _DialogSelecionarDasListas(participantes, self._emails, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             selecionados = dlg.obter_emails_selecionados()
@@ -629,6 +650,7 @@ class ListaEmailsIgnoradosWidget(QWidget):
 
     def adicionar_email(self, email_raw: str) -> bool:
         """Adiciona um único e-mail válido à lista sem permitir duplicidades."""
+        self._nomes_cache.update(_extrair_nome_e_email_mapa(email_raw))
         limpo = _extrair_email_limpo(email_raw)
         if not email_parece_valido(limpo):
             return False
@@ -640,6 +662,7 @@ class ListaEmailsIgnoradosWidget(QWidget):
 
     def adicionar_em_lote(self, texto_bruto: str) -> Tuple[int, int]:
         """Adiciona vários e-mails válidos separados por linha/vírgula de uma só vez."""
+        self._nomes_cache.update(_extrair_nome_e_email_mapa(texto_bruto))
         novos, dups, invs = analisar_lote_emails(texto_bruto, self._emails)
         if novos:
             self.definir_emails(list(self._emails) + novos)
@@ -673,34 +696,58 @@ class ListaEmailsIgnoradosWidget(QWidget):
         if emitir_sinal and mudou:
             self.textChanged.emit()
 
+    def _resolver_mapa_nomes(self) -> Dict[str, str]:
+        nomes = dict(self._nomes_cache)
+        if self._fornecedor_participantes is not None:
+            try:
+                for p in self._fornecedor_participantes() or []:
+                    em = str(p.get("email", "")).strip().lower()
+                    nm = str(p.get("nome", "")).strip()
+                    if em and nm:
+                        nomes[em] = nm
+            except Exception:
+                pass
+        return nomes
+
     def _renderizar_tabela(self) -> None:
         qtd = len(self._emails)
+        nomes = self._resolver_mapa_nomes() if qtd > 0 else {}
         self.tabela.setRowCount(0)
         for email in self._emails:
             row = self.tabela.rowCount()
             self.tabela.insertRow(row)
             self.tabela.setRowHeight(row, 36)
 
+            nome_exibir = nomes.get(email.lower(), "")
+            item_nome = QTableWidgetItem(nome_exibir or "— (não encontrado nas listas)")
+            item_nome.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            if not nome_exibir:
+                item_nome.setForeground(QColor("#64748B"))
+
             item_em = QTableWidgetItem(email)
             item_em.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            self.tabela.setItem(row, 0, item_em)
+
+            self.tabela.setItem(row, 0, item_nome)
+            self.tabela.setItem(row, 1, item_em)
 
             btn_rem = QPushButton("Remover")
             btn_rem.setObjectName("DangerButton")
             btn_rem.setFixedHeight(28)
             btn_rem.clicked.connect(lambda _chk=False, alvo=email: self.remover_email(alvo))
-            self.tabela.setCellWidget(row, 1, btn_rem)
+            self.tabela.setCellWidget(row, 2, btn_rem)
 
         self.lbl_vazio.setVisible(qtd == 0)
         self.tabela.setVisible(qtd > 0)
         self.btn_limpar_todos.setVisible(qtd > 0)
         if qtd > 0:
-            alt = min(154, qtd * 36 + 6)
+            alt_hdr = max(28, self.tabela.horizontalHeader().sizeHint().height())
+            alt = min(192, alt_hdr + qtd * 36 + 6)
             self.tabela.setMinimumHeight(alt)
             self.tabela.setMaximumHeight(alt)
 
     # Compatibilidade com leituras/escritas em formato texto (ex.: testes ou integrações)
     def setPlainText(self, texto: str) -> None:
+        self._nomes_cache.update(_extrair_nome_e_email_mapa(texto))
         lista = normalizar_lista_emails(texto)
         self.definir_emails(lista, emitir_sinal=True)
 
