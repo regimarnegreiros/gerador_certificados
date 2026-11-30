@@ -49,6 +49,14 @@ def _rotulo_nivel(nivel: str) -> str:
     return _LABELS_NIVEL.get(nivel, str(nivel or "INFO"))
 
 
+def _formatar_como_resolver(texto: str) -> str:
+    """Formata orientações em linha única ou com quebra após 'Como resolver:'."""
+    limpo = str(texto or "").strip()
+    if not limpo:
+        return ""
+    return f"Como resolver:\n{limpo}" if "\n" in limpo else f"Como resolver: {limpo}"
+
+
 def formatar_relatorio_texto(relatorio: RelatorioDiagnosticoAmbiente) -> str:
     """Formata o relatório de diagnóstico em texto simples para área de transferência/suporte."""
     modo = "Teste ativo (COM / Office)" if relatorio.modo_completo else "Verificação rápida (Registro e processos)"
@@ -196,7 +204,7 @@ class BannerDiagnosticoWidget(QFrame):
             self.lbl_titulo.setText(f"{prefixo} — {resumos}")
             orientacoes = [it.orientacao for it in problemas if it.orientacao]
             if orientacoes:
-                self.lbl_orientacao.setText("Como resolver: " + " ".join(orientacoes))
+                self.lbl_orientacao.setText(_formatar_como_resolver("\n".join(orientacoes)))
                 self.lbl_orientacao.setVisible(True)
             else:
                 self.lbl_orientacao.setVisible(False)
@@ -374,7 +382,7 @@ class DialogDiagnosticoAmbiente(QDialog):
         lay.addWidget(lbl_resumo)
 
         if item.orientacao:
-            lbl_ori = QLabel(f"Como resolver: {item.orientacao}")
+            lbl_ori = QLabel(_formatar_como_resolver(item.orientacao))
             lbl_ori.setWordWrap(True)
             lbl_ori.setStyleSheet(
                 "font-size: 8.5pt; color: #334155; background-color: #F8FAFC; "

@@ -45,6 +45,11 @@ _OL_CONNECTION_OFFLINE = 100
 _OL_CONNECTION_DISCONNECTED = 200
 _VERSOES_OFFICE = ("16.0", "15.0", "14.0")
 
+ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO = (
+    "1ª opção: Abra o aplicativo 'Outlook (clássico)' pelo Menu Iniciar.\n"
+    "2ª opção: Dentro do Outlook, desligue a chave 'Novo Outlook' no canto superior direito."
+)
+
 
 @dataclass
 class StatusItemDiagnostico:
@@ -305,13 +310,15 @@ def traduzir_erro_outlook(exc: Exception) -> str:
     info = _extrair_hresult_texto(exc)
     if "-2147221005" in info or "cadeia de classe inválida" in info or "invalid class string" in info:
         return (
-            "Microsoft Outlook Clássico não está instalado ou você está usando apenas o 'Novo Outlook'.\n"
-            "• O envio automático exige o Outlook Clássico (OUTLOOK.EXE) instalado e com sua conta conectada."
+            "Microsoft Outlook Clássico não está instalado ou apenas o 'Novo Outlook' está ativo.\n"
+            f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
+            "• Caso não esteja instalado, solicite o Microsoft Outlook Clássico (Microsoft 365 / Office Desktop)."
         )
     if "-2147221164" in info or "classe não registrada" in info or "class not registered" in info:
         return (
-            "A integração COM do Outlook Clássico não está registrada no Windows.\n"
-            "• Verifique se está usando o Outlook Clássico (desative 'Novo Outlook') ou execute o Reparo do Office."
+            "A integração automática (COM) do Outlook Clássico não está registrada no Windows.\n"
+            f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
+            "• Se já estiver no Outlook Clássico, execute o 'Reparo Rápido' do Microsoft Office."
         )
     if "-2146959355" in info or "-2147467259" in info or "servidor de execução" in info or "server execution failed" in info:
         return (
@@ -322,7 +329,8 @@ def traduzir_erro_outlook(exc: Exception) -> str:
         return str(exc)
     return (
         "Não foi possível se conectar ao Microsoft Outlook Clássico.\n"
-        "• Confirme que o Outlook Clássico (não o Novo Outlook) está aberto e logado na sua conta institucional.\n"
+        f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
+        "• Confirme também que sua conta institucional está conectada e online.\n"
         f"Detalhe técnico: {exc}"
     )
 
@@ -512,10 +520,7 @@ def verificar_outlook_classic(testar_com: bool = False) -> Tuple[StatusItemDiagn
             nome="Microsoft Outlook Clássico",
             nivel="ERRO",
             resumo="O 'Novo Outlook' está ativo; ele não suporta envio automático.",
-            orientacao=(
-                "No Outlook, desligue a chave 'Novo Outlook' no canto superior direito "
-                "(ou abra o aplicativo 'Outlook (clássico)' pelo Menu Iniciar)."
-            ),
+            orientacao=ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
             detalhes={"progid_ok": progid_ok, "novo_outlook": True, "proc_classic": False, "proc_novo": proc_novo},
         )
         conta_item = StatusItemDiagnostico(

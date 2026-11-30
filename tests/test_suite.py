@@ -2250,14 +2250,18 @@ class TestGeradorCertificados(unittest.TestCase):
         import core.diagnostico as diag_mod
         import core.emails as email_mod
 
-        # 1. Novo Outlook ativo sem Outlook Clássico em execução -> ERRO orientando trocar chave
+        # 1. Novo Outlook ativo sem Outlook Clássico em execução -> ERRO com Abrir Clássico como 1ª opção
         with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
              patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
              patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")):
             app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=False)
         self.assertEqual(app_it.nivel, "ERRO")
         self.assertIn("novo outlook", app_it.resumo.lower())
-        self.assertIn("clássico", app_it.orientacao.lower())
+        ori_low = app_it.orientacao.lower()
+        self.assertIn("1ª opção", ori_low)
+        self.assertIn("2ª opção", ori_low)
+        self.assertIn("outlook (clássico)", ori_low)
+        self.assertLess(ori_low.index("outlook (clássico)"), ori_low.index("novo outlook"))
         self.assertEqual(conta_it.nivel, "ERRO")
 
         # 2. Outlook Clássico instalado mas sem perfis MAPI
@@ -2341,7 +2345,10 @@ class TestGeradorCertificados(unittest.TestCase):
              patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
             with self.assertRaises(RuntimeError) as ctx_n:
                 email_mod.conectar_outlook()
-        self.assertIn("novo outlook", str(ctx_n.exception).lower())
+        msg_n = str(ctx_n.exception).lower()
+        self.assertIn("novo outlook", msg_n)
+        self.assertLess(msg_n.index("1ª opção"), msg_n.index("2ª opção"))
+        self.assertLess(msg_n.index("outlook (clássico)"), msg_n.index("desligue a chave 'novo outlook'"))
 
         # Compatibilidade com MagicMock puro sem campos tipados em testes legados
         fake_outlook_legado = MagicMock()

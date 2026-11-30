@@ -1050,7 +1050,7 @@ class TestGuiBase(unittest.TestCase):
                     nome="Microsoft Outlook Clássico",
                     nivel="ERRO",
                     resumo="O 'Novo Outlook' está ativo.",
-                    orientacao="Abra o 'Outlook (clássico)' no Menu Iniciar.",
+                    orientacao=diag_mod.ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
                 ),
                 diag_mod.StatusItemDiagnostico(
                     chave="conta_outlook",

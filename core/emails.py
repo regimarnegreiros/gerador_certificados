@@ -23,6 +23,7 @@ from core.eventos import cancelado, emitir_log, emitir_progresso
 def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
     """Conecta à instância do Microsoft Outlook Clássico aberta ou inicia uma nova, validando sessão MAPI."""
     from core.diagnostico import (
+        ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
         _OL_CONNECTION_DISCONNECTED,
         _OL_CONNECTION_OFFLINE,
         _inspecionar_sessao_outlook,
@@ -40,7 +41,8 @@ def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
         if _novo_outlook_ativado_registro() or ("olk.exe" in processos and "outlook.exe" not in processos):
             raise RuntimeError(
                 "O 'Novo Outlook' está ativo neste computador e não oferece suporte à automação usada pelo sistema.\n"
-                "Abra o 'Outlook (clássico)' no Menu Iniciar (ou desative a chave 'Novo Outlook' no canto superior direito) e tente novamente."
+                f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
+                "Depois, tente enviar novamente."
             )
         try:
             outlook = win32.Dispatch("Outlook.Application")

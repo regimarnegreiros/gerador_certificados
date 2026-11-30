@@ -534,6 +534,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _aplicar_relatorio_ambiente(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
         """Sincroniza o indicador do Header e os banners das abas com o último diagnóstico."""
+        if hasattr(self, "_timer_diagnostico") and self._timer_diagnostico.isActive():
+            self._timer_diagnostico.stop()
         self.relatorio_ambiente = relatorio
         nivel = relatorio.nivel_geral
 
