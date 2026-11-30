@@ -1,6 +1,6 @@
 """
-Aba 4: Conferência de participantes aptos e geração/junção dos certificados
-individuais e consolidados (PowerPoint COM e PDF).
+Aba 4: Conferência de participantes aptos, emissão unificada dos certificados
+(PDFs individuais + PowerPoint único + PDF único consolidado) e acesso individual.
 """
 
 from pathlib import Path
@@ -11,14 +11,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QButtonGroup,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
-    QRadioButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -40,14 +38,15 @@ from core.certificados import (
     juntar_certificados_pdf,
 )
 from core.config import ConfigValidationError, CursoConfig, obter_configuracao
+from core.emails import localizar_certificado_pdf
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import ajustar_colunas_tabela
+from gui.theme import ajustar_colunas_tabela, criar_botoes_acao_tabela
 from gui.workers import BaseTaskWorker
 
 
 class TabCertificadosWidget(QWidget):
-    """Aba 4: Prévia de aptos e emissão de certificados em PDF/PowerPoint."""
+    """Aba 4: Emissão unificada e visualização/download de certificados individuais e consolidados."""
 
     certificados_atualizados = Signal()
     log_solicitado = Signal(str, str)
@@ -71,28 +70,24 @@ class TabCertificadosWidget(QWidget):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
 
-        # Card 1: Opções de Geração
+        # Card 1: Geração unificada (individuais + PPTX único + PDF único)
         card_op = QFrame()
         card_op.setProperty("class", "Card")
         op_v = QVBoxLayout(card_op)
         op_v.setContentsMargins(14, 12, 14, 12)
         op_v.setSpacing(6)
 
-        lbl_op = QLabel("Geração e Consolidação de Certificados (PowerPoint + PDF)")
+        lbl_op = QLabel("Emissão de Certificados (PDFs Individuais + PowerPoint + PDF Único)")
         lbl_op.setProperty("class", "SectionHeader")
         op_v.addWidget(lbl_op)
 
-        self.grupo_modo = QButtonGroup(self)
-        self.rb_completo = QRadioButton(
-            "Gerar todos os certificados + PowerPoint consolidado + PDF único consolidado (Recomendado)"
+        lbl_desc = QLabel(
+            "Gera em uma única etapa os certificados individuais em PDF de todos os aptos, "
+            "o PowerPoint único (.pptx/.pptm) e o PDF único consolidado para conferência e envio."
         )
-        self.rb_completo.setChecked(True)
-        self.rb_individuais = QRadioButton("Gerar apenas os PDFs individuais (sem consolidar)")
-        self.rb_juntar = QRadioButton("Apenas juntar os PDFs já existentes em um único PDF")
-
-        for rb in (self.rb_completo, self.rb_individuais, self.rb_juntar):
-            self.grupo_modo.addButton(rb)
-            op_v.addWidget(rb)
+        lbl_desc.setProperty("class", "MutedText")
+        lbl_desc.setWordWrap(True)
+        op_v.addWidget(lbl_desc)
 
         barra_exec = QHBoxLayout()
         self.lbl_resumo_aptos = QLabel("Gere o relatório de presenças na Aba 3 para visualizar os aptos.")
@@ -107,7 +102,7 @@ class TabCertificadosWidget(QWidget):
         op_v.addLayout(barra_exec)
         layout.addWidget(card_op)
 
-        # Card 2: Prévia de Participantes
+        # Card 2: Conferência de participantes + acesso individual
         card_tab = QFrame()
         card_tab.setProperty("class", "Card")
         tab_v = QVBoxLayout(card_tab)
@@ -115,7 +110,7 @@ class TabCertificadosWidget(QWidget):
         tab_v.setSpacing(8)
 
         topo_tab = QHBoxLayout()
-        lbl_prev = QLabel("Conferência de Participantes para Emissão")
+        lbl_prev = QLabel("Conferência de Participantes e Certificados Individuais")
         lbl_prev.setProperty("class", "SectionHeader")
 
         self.cmb_filtro = QComboBox()
@@ -126,23 +121,34 @@ class TabCertificadosWidget(QWidget):
         topo_tab.addWidget(self.cmb_filtro)
         tab_v.addLayout(topo_tab)
 
-        self.tabela = QTableWidget(0, 6)
-        self.tabela.setHorizontalHeaderLabels(["Nome", "UORG", "E-mail", "Presenças", "CH Total", "Situação"])
+        lbl_dica = QLabel(
+            "Após gerar, clique em 'Ver' (ou dê duplo clique na linha) para abrir o certificado individual "
+            "ou em 'Baixar...' para salvar uma cópia."
+        )
+        lbl_dica.setProperty("class", "MutedText")
+        lbl_dica.setWordWrap(True)
+        tab_v.addWidget(lbl_dica)
+
+        self.tabela = QTableWidget(0, 7)
+        self.tabela.setHorizontalHeaderLabels([
+            "Nome",
+            "UORG",
+            "E-mail",
+            "Presenças",
+            "CH Total",
+            "Situação",
+            "Certificado",
+        ])
         self.tabela.setAlternatingRowColors(True)
         self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabela.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tabela.verticalHeader().setVisible(False)
-        ajustar_colunas_tabela(
-            self.tabela,
-            larguras_minimas={0: 210, 1: 90, 2: 180, 3: 80, 4: 80, 5: 80},
-            larguras_maximas={0: 260, 2: 210},
-            col_expandir=0,
-            altura_linha=32,
-            esticar_ultima=True,
-        )
+        self.tabela.cellDoubleClicked.connect(self._ao_duplo_clique_linha)
+        self._ajustar_tabela()
         tab_v.addWidget(self.tabela, 1)
         layout.addWidget(card_tab, 1)
 
-        # Card 3: Saídas Geradas e Exportação
+        # Card 3: Arquivos consolidados e exportação
         card_saida = QFrame()
         card_saida.setProperty("class", "Card")
         sai_v = QVBoxLayout(card_saida)
@@ -159,12 +165,12 @@ class TabCertificadosWidget(QWidget):
 
         self.btn_abrir_pdf = QPushButton("Abrir PDF Único")
         self.btn_abrir_pdf.clicked.connect(lambda: self._abrir(self._caminho_pdf_junto))
-        self.btn_salvar_pdf = QPushButton("Salvar PDF...")
+        self.btn_salvar_pdf = QPushButton("Salvar PDF Único...")
         self.btn_salvar_pdf.clicked.connect(lambda: self._salvar(self._caminho_pdf_junto, "Arquivo PDF (*.pdf)"))
 
         self.btn_abrir_ppt = QPushButton("Abrir PPTX Único")
         self.btn_abrir_ppt.clicked.connect(lambda: self._abrir(self._caminho_ppt_junto))
-        self.btn_salvar_ppt = QPushButton("Salvar PPTX...")
+        self.btn_salvar_ppt = QPushButton("Salvar PPTX Único...")
         self.btn_salvar_ppt.clicked.connect(lambda: self._salvar(self._caminho_ppt_junto, "PowerPoint (*.pptx *.pptm)"))
 
         self.btn_avancar = QPushButton("Avançar para E-mails →")
@@ -179,6 +185,16 @@ class TabCertificadosWidget(QWidget):
         sai_h.addWidget(self.btn_avancar)
         sai_v.addLayout(sai_h)
         layout.addWidget(card_saida)
+
+    def _ajustar_tabela(self) -> None:
+        ajustar_colunas_tabela(
+            self.tabela,
+            larguras_minimas={0: 155, 1: 68, 2: 145, 3: 74, 4: 74, 5: 76, 6: 142},
+            larguras_maximas={1: 95, 2: 185, 3: 88, 4: 88, 5: 90, 6: 154},
+            col_expandir=0,
+            altura_linha=38,
+            esticar_ultima=False,
+        )
 
     def carregar_curso(self, pasta_curso: Path, cfg: CursoConfig) -> None:
         self._pasta_curso = pasta_curso
@@ -229,13 +245,19 @@ class TabCertificadosWidget(QWidget):
         self.btn_salvar_ppt.setEnabled(self._caminho_ppt_junto is not None)
 
         self.lbl_saidas.setText(
-            f"PDFs individuais: {len(pdfs_ind)}  |  "
+            f"Arquivos gerados — PDFs individuais: {len(pdfs_ind)}  |  "
             f"PDF único: {'Sim' if self._caminho_pdf_junto else 'Não'}  |  "
             f"PPTX único: {'Sim' if self._caminho_ppt_junto else 'Não'}"
         )
 
     def _renderizar_tabela(self) -> None:
         self.tabela.setRowCount(0)
+        pasta_pdf = (
+            obter_pasta_saida_curso(self._pasta_curso) / "certificados_pdf"
+            if self._pasta_curso is not None
+            else None
+        )
+
         if self._df_relatorio is not None:
             idx_f = self.cmb_filtro.currentIndex()
             if idx_f == 0:
@@ -251,9 +273,11 @@ class TabCertificadosWidget(QWidget):
             for _, row_s in df.iterrows():
                 r = self.tabela.rowCount()
                 self.tabela.insertRow(r)
+                nome = str(row_s.get("Nome", "")).strip()
                 apto = str(row_s.get("Apto por CH", "")).strip()
+                eh_apto = apto.upper() == "APTO"
                 vals = [
-                    str(row_s.get("Nome", "")),
+                    nome,
                     str(row_s.get("UORG", "") if pd.notna(row_s.get("UORG")) else ""),
                     str(row_s.get("Email", "") if pd.notna(row_s.get("Email")) else ""),
                     str(row_s.get("Presenças", "") if pd.notna(row_s.get("Presenças")) else ""),
@@ -266,7 +290,7 @@ class TabCertificadosWidget(QWidget):
                         it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     if c_idx == 5:
                         it.setFont(negrito)
-                        if apto.upper() == "APTO":
+                        if eh_apto:
                             it.setForeground(QColor("#168821"))
                             it.setBackground(QColor("#E8F5E9"))
                         else:
@@ -274,14 +298,56 @@ class TabCertificadosWidget(QWidget):
                             it.setBackground(QColor("#FFEBEE"))
                     self.tabela.setItem(r, c_idx, it)
 
-        ajustar_colunas_tabela(
-            self.tabela,
-            larguras_minimas={0: 210, 1: 90, 2: 180, 3: 80, 4: 80, 5: 80},
-            larguras_maximas={0: 260, 2: 210},
-            col_expandir=0,
-            altura_linha=32,
-            esticar_ultima=True,
-        )
+                caminho_ind = (
+                    localizar_certificado_pdf(pasta_pdf, nome)
+                    if eh_apto and pasta_pdf is not None and nome
+                    else None
+                )
+                tem_pdf = caminho_ind is not None and existe_com_fallback(caminho_ind)
+
+                item_nome = self.tabela.item(r, 0)
+                if item_nome is not None:
+                    item_nome.setData(Qt.ItemDataRole.UserRole, str(caminho_ind) if tem_pdf else "")
+
+                if tem_pdf and caminho_ind is not None:
+                    acoes_wrap = criar_botoes_acao_tabela(
+                        [
+                            (
+                                "Ver",
+                                lambda _chk=False, p=caminho_ind: self._visualizar_certificado_individual(p),
+                                "TablePrimaryButton",
+                                f"Abrir certificado PDF de {nome}",
+                            ),
+                            (
+                                "Baixar...",
+                                lambda _chk=False, p=caminho_ind: self._baixar_certificado_individual(p),
+                                "TableSecondaryButton",
+                                f"Salvar cópia do certificado de {nome}",
+                            ),
+                        ]
+                    )
+                    self.tabela.setCellWidget(r, 6, acoes_wrap)
+                else:
+                    it_cert = QTableWidgetItem("Pendente" if eh_apto else "—")
+                    it_cert.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    it_cert.setForeground(QColor("#64748B" if eh_apto else "#94A3B8"))
+                    self.tabela.setItem(r, 6, it_cert)
+
+        self._ajustar_tabela()
+
+    def _ao_duplo_clique_linha(self, row: int, _col: int) -> None:
+        item_nome = self.tabela.item(row, 0)
+        if item_nome is None:
+            return
+        caminho_str = str(item_nome.data(Qt.ItemDataRole.UserRole) or "").strip()
+        if caminho_str:
+            self._visualizar_certificado_individual(Path(caminho_str))
+
+    def _visualizar_certificado_individual(self, caminho_pdf: Path) -> None:
+        self._abrir(caminho_pdf)
+
+    def _baixar_certificado_individual(self, caminho_pdf: Path) -> None:
+        self._salvar(caminho_pdf, "Arquivo PDF (*.pdf)")
 
     def _abrir(self, caminho: Optional[Path]) -> None:
         if caminho is not None:
@@ -292,6 +358,7 @@ class TabCertificadosWidget(QWidget):
             salvar_copia_como(self, caminho, filtro)
 
     def acao_executar(self) -> None:
+        """Executa o fluxo completo: PDFs individuais + PPTX consolidado + PDF único consolidado."""
         if self._pasta_curso is None:
             return
 
@@ -300,44 +367,6 @@ class TabCertificadosWidget(QWidget):
             QMessageBox.warning(self, "Caminho longo detectado", msg_prof)
             return
 
-        pasta_saida = obter_pasta_saida_curso(self._pasta_curso)
-        pasta_pdf = pasta_saida / "certificados_pdf"
-        pasta_juntos_pdf = pasta_saida / "certificados_juntos_pdf"
-        pasta_juntos_ppt = pasta_saida / "certificados_juntos_ppt"
-        pasta_logs = pasta_saida / "logs"
-
-        # Modo 3: Apenas juntar PDFs existentes
-        if self.rb_juntar.isChecked():
-            nome_curso = self._cfg.nome_do_curso if self._cfg else self._pasta_curso.name
-            nome_arq = obter_nome_arquivo_junto(nome_curso, pasta_juntos_pdf, ".pdf")
-            caminho_junto = pasta_juntos_pdf / nome_arq
-
-            def _tarefa_juntar(on_log=None, on_progress=None, cancel_event=None):
-                esvaziar_pasta(pasta_juntos_pdf, (".pdf",))
-                return juntar_certificados_pdf(
-                    pasta_pdf,
-                    caminho_junto,
-                    on_log=on_log,
-                    on_progress=on_progress,
-                    cancel_event=cancel_event,
-                )
-
-            worker = BaseTaskWorker(_tarefa_juntar, usar_com=False)
-
-            def _fim_juntar(_res):
-                self._atualizar_saidas_existentes()
-                self.certificados_atualizados.emit()
-
-            self._executar_worker(
-                worker,
-                titulo_inicio="Unificando certificados PDF...",
-                titulo_fim="PDF consolidado gerado com sucesso!",
-                cancelavel=True,
-                ao_concluir=_fim_juntar,
-            )
-            return
-
-        # Modos 1 e 2: Geração via PowerPoint COM
         if self._df_relatorio is None or self._df_aptos.empty:
             QMessageBox.information(
                 self,
@@ -361,18 +390,16 @@ class TabCertificadosWidget(QWidget):
             QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
             return
 
-        consolidar = self.rb_completo.isChecked()
+        pasta_saida = obter_pasta_saida_curso(self._pasta_curso)
+        pasta_pdf = pasta_saida / "certificados_pdf"
+        pasta_juntos_pdf = pasta_saida / "certificados_juntos_pdf"
+        pasta_juntos_ppt = pasta_saida / "certificados_juntos_ppt"
+        pasta_logs = pasta_saida / "logs"
+
         nome_curso = config.get("NOME_DO_CURSO", self._pasta_curso.name)
         ext_modelo = modelo_ppt.suffix.lower()
-
-        caminho_ppt_junto = (
-            pasta_juntos_ppt / obter_nome_arquivo_junto(nome_curso, pasta_juntos_ppt, ext_modelo)
-            if consolidar else None
-        )
-        caminho_pdf_junto = (
-            pasta_juntos_pdf / obter_nome_arquivo_junto(nome_curso, pasta_juntos_pdf, ".pdf")
-            if consolidar else None
-        )
+        caminho_ppt_junto = pasta_juntos_ppt / obter_nome_arquivo_junto(nome_curso, pasta_juntos_ppt, ext_modelo)
+        caminho_pdf_junto = pasta_juntos_pdf / obter_nome_arquivo_junto(nome_curso, pasta_juntos_pdf, ".pdf")
 
         def _tarefa_certificados(on_log=None, on_progress=None, cancel_event=None):
             esvaziar_pasta(pasta_juntos_pdf, (".pdf",))
@@ -393,7 +420,7 @@ class TabCertificadosWidget(QWidget):
                 cancel_event=cancel_event,
             )
 
-            if consolidar and caminho_pdf_junto is not None and not (cancel_event and cancel_event.is_set()):
+            if not (cancel_event and cancel_event.is_set()):
                 juntar_certificados_pdf(
                     pasta_pdf,
                     caminho_pdf_junto,
@@ -408,12 +435,13 @@ class TabCertificadosWidget(QWidget):
 
         def _fim_certs(_res):
             self._atualizar_saidas_existentes()
+            self._renderizar_tabela()
             self.certificados_atualizados.emit()
 
         self._executar_worker(
             worker,
             titulo_inicio=f"Gerando certificados para {len(self._df_aptos)} participante(s)...",
-            titulo_fim="Geração de certificados concluída!",
+            titulo_fim="Certificados individuais e consolidados (PPTX + PDF) gerados!",
             cancelavel=True,
             ao_concluir=_fim_certs,
         )

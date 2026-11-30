@@ -477,6 +477,31 @@ QPushButton#TableDangerButton {{
 QPushButton#TableDangerButton:hover {{
     background-color: {COR_ERRO_FUNDO};
 }}
+QPushButton#TablePrimaryButton {{
+    background-color: #EFF6FF;
+    border: 1px solid #93C5FD;
+    border-radius: 4px;
+    color: {COR_AZUL_PRIMARIO};
+    padding: 2px 10px;
+    font-size: 9pt;
+    font-weight: 600;
+}}
+QPushButton#TablePrimaryButton:hover {{
+    background-color: #DBEAFE;
+}}
+QPushButton#TableSecondaryButton {{
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid {COR_BORDA};
+    border-radius: 4px;
+    color: {COR_TEXTO};
+    padding: 2px 10px;
+    font-size: 9pt;
+    font-weight: 600;
+}}
+QPushButton#TableSecondaryButton:hover {{
+    background-color: #F1F5F9;
+    border-color: #B6C4D4;
+}}
 
 /* Abas principais */
 QTabWidget::pane {{
@@ -664,24 +689,44 @@ def aplicar_estado_validacao_campo(widget, estado: str, mensagem: str = "") -> N
     widget.style().polish(widget)
 
 
+def criar_botoes_acao_tabela(
+    acoes: list,
+    altura_btn: int = 26,
+) -> QWidget:
+    """Retorna container transparente centralizado para 1 ou mais botões dentro de células."""
+    wrap = QWidget()
+    wrap.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(6, 2, 6, 2)
+    lay.setSpacing(6)
+    lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    botoes = []
+    for item in acoes:
+        texto, callback = item[0], item[1]
+        object_name = item[2] if len(item) > 2 else "TableDangerButton"
+        tooltip = item[3] if len(item) > 3 else ""
+        btn = QPushButton(texto, wrap)
+        btn.setObjectName(object_name)
+        btn.setFixedHeight(altura_btn)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        if tooltip:
+            btn.setToolTip(tooltip)
+        btn.clicked.connect(callback)
+        lay.addWidget(btn)
+        botoes.append(btn)
+
+    wrap.botoes = botoes
+    if botoes:
+        wrap.botao = botoes[0]
+    return wrap
+
+
 def criar_botao_acao_tabela(
     texto: str,
     callback,
     object_name: str = "TableDangerButton",
     altura_btn: int = 26,
 ) -> QWidget:
-    """Retorna container transparente centralizado para botões dentro de células de tabela."""
-    wrap = QWidget()
-    wrap.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-    lay = QHBoxLayout(wrap)
-    lay.setContentsMargins(6, 2, 6, 2)
-    lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-    btn = QPushButton(texto, wrap)
-    btn.setObjectName(object_name)
-    btn.setFixedHeight(altura_btn)
-    btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    btn.clicked.connect(callback)
-    lay.addWidget(btn)
-    wrap.botao = btn
-    return wrap
+    """Retorna container transparente centralizado para um botão dentro de célula de tabela."""
+    return criar_botoes_acao_tabela([(texto, callback, object_name)], altura_btn=altura_btn)

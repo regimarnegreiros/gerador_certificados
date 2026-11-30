@@ -439,7 +439,12 @@ class TestGuiBase(unittest.TestCase):
             self.assertIn("APTO", tbl_m.item(1, 7).text())
             self.assertEqual(janela.tab_certificados.tabela.rowCount(), 2)
 
-            # 3. Aba 4: Gera certificados (Modo completo com mock COM PowerPoint + pypdf real)
+            # 3. Aba 4: Emissão unificada sem 3 rádios + visualização/download individual por pessoa
+            self.assertFalse(hasattr(janela.tab_certificados, "rb_completo"))
+            self.assertFalse(hasattr(janela.tab_certificados, "rb_individuais"))
+            self.assertFalse(hasattr(janela.tab_certificados, "rb_juntar"))
+            self.assertEqual(janela.tab_certificados.tabela.item(0, 6).text(), "Pendente")
+
             def _fake_gerar_pdf_pessoa(linha, **kwargs):
                 out = Path(kwargs["pasta_pdf"]) / f"CERT_{cert_mod.nome_seguro_arquivo(linha['Nome'])}.pdf"
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -463,7 +468,6 @@ class TestGuiBase(unittest.TestCase):
 
             with patch.object(cert_mod.win32, "Dispatch", return_value=fake_ppt), \
                  patch.object(cert_mod, "gerar_pdf_pessoa", side_effect=_fake_gerar_pdf_pessoa):
-                janela.tab_certificados.rb_completo.setChecked(True)
                 janela.tab_certificados.acao_executar()
                 self._aguardar_worker(janela)
 
@@ -471,6 +475,21 @@ class TestGuiBase(unittest.TestCase):
             self.assertTrue(janela.tab_certificados.btn_abrir_ppt.isEnabled())
             self.assertTrue(janela.tab_certificados._caminho_pdf_junto.exists())
             self.assertTrue(janela.tab_certificados._caminho_ppt_junto.exists())
+
+            acoes_alice = janela.tab_certificados.tabela.cellWidget(0, 6)
+            self.assertIsNotNone(acoes_alice)
+            self.assertEqual([b.text() for b in acoes_alice.botoes], ["Ver", "Baixar..."])
+
+            import gui.tabs.tab_certificados as tab_cert_mod
+            with patch.object(tab_cert_mod, "abrir_no_sistema") as mock_abrir, \
+                 patch.object(tab_cert_mod, "salvar_copia_como") as mock_salvar:
+                acoes_alice.botoes[0].click()
+                janela.tab_certificados._ao_duplo_clique_linha(0, 0)
+                acoes_alice.botoes[1].click()
+                self.assertEqual(mock_abrir.call_count, 2)
+                self.assertIn("CERT_ALICE_SILVA.pdf", str(mock_abrir.call_args[0][1]))
+                mock_salvar.assert_called_once()
+                self.assertIn("CERT_ALICE_SILVA.pdf", str(mock_salvar.call_args[0][1]))
 
             # 4. Aba 5: Teste Outlook + Disparo em Lote com mock COM Outlook
             self.assertEqual(janela.tab_emails.cmb_participante_teste.count(), 2)
