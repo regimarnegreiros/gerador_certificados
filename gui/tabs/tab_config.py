@@ -33,7 +33,6 @@ from core.config import (
     corrigir_data_automatica,
     email_parece_valido,
     normalizar_data_flexivel,
-    normalizar_lista_emails,
     parse_date,
     validar_curso_config,
 )
@@ -41,6 +40,7 @@ from core.cursos_repo import salvar_curso, sincronizar_encontros_e_autopreencher
 from core.emails import criar_corpo_email
 from gui.theme import aplicar_estado_validacao_campo
 from gui.widgets.date_input import CampoDataWidget
+from gui.widgets.email_input import ListaEmailsIgnoradosWidget
 
 
 class _CorpoEmailAutoEdit(QPlainTextEdit):
@@ -76,18 +76,6 @@ class _CorpoEmailAutoEdit(QPlainTextEdit):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.ajustar_altura()
-
-
-class _IgnorarEmailsEdit(QPlainTextEdit):
-    """Lista de e-mails ignorados que padroniza linhas e remove duplicidades ao sair."""
-
-    def focusOutEvent(self, event) -> None:
-        super().focusOutEvent(event)
-        bruto = self.toPlainText()
-        lista = normalizar_lista_emails(bruto)
-        novo = "\n".join(lista)
-        if bruto.strip() and novo != bruto.strip():
-            self.setPlainText(novo)
 
 
 class TabConfigWidget(QWidget):
@@ -154,7 +142,7 @@ class TabConfigWidget(QWidget):
 
         datas_row = QHBoxLayout()
         self.txt_data_inicio = CampoDataWidget("DD/MM/AAAA", permitir_vazio=False)
-        self.txt_data_fim = CampoDataWidget("DD/MM/AAAA (1 dia se vazio)", permitir_vazio=True)
+        self.txt_data_fim = CampoDataWidget("Opcional (1 dia)", permitir_vazio=True)
         self.txt_data_emissao = CampoDataWidget("DD/MM/AAAA", permitir_vazio=False)
 
         self.txt_data_fim.definir_fallback_data(self.txt_data_inicio.text)
@@ -243,13 +231,17 @@ class TabConfigWidget(QWidget):
         criterios_row.addStretch(1)
         crit_v.addLayout(criterios_row)
 
-        lbl_ign = QLabel("E-mails ignorados na apuração (organizadores, instrutores, apoio técnico — um por linha):")
+        topo_ign = QHBoxLayout()
+        lbl_ign = QLabel("E-mails ignorados na apuração (organizadores, instrutores, apoio técnico):")
         lbl_ign.setProperty("class", "MutedText")
-        self.txt_ignorar_emails = _IgnorarEmailsEdit()
-        self.txt_ignorar_emails.setMaximumHeight(85)
-        self.txt_ignorar_emails.setPlaceholderText("organizador1@anm.gov.br\norganizador2@anm.gov.br")
+        self.lbl_qtd_ignorados = QLabel("0 cadastrado(s)")
+        self.lbl_qtd_ignorados.setProperty("class", "MutedText")
+        topo_ign.addWidget(lbl_ign, 1)
+        topo_ign.addWidget(self.lbl_qtd_ignorados)
+        crit_v.addLayout(topo_ign)
+
+        self.txt_ignorar_emails = ListaEmailsIgnoradosWidget()
         self.txt_ignorar_emails.textChanged.connect(self._atualizar_validacao_campos)
-        crit_v.addWidget(lbl_ign)
         crit_v.addWidget(self.txt_ignorar_emails)
         layout.addWidget(card_criterios)
 
@@ -317,7 +309,7 @@ class TabConfigWidget(QWidget):
         self.spin_pct_carga.setValue(int(round(float(cfg.percentual_minimo_carga) * 100)))
         self.spin_pct_encontros.setValue(int(round(float(cfg.percentual_minimo_encontros) * 100)))
         self.spin_tempo_min.setValue(int(cfg.tempo_minimo_presenca_minutos))
-        self.txt_ignorar_emails.setPlainText("\n".join(cfg.ignorar_emails))
+        self.txt_ignorar_emails.definir_emails(cfg.ignorar_emails, emitir_sinal=False)
 
         self.txt_assunto_email.setText(cfg.assunto_email or DEFAULT_ASSUNTO_EMAIL)
         self.txt_corpo_email.setPlainText(cfg.corpo_email)
@@ -412,17 +404,18 @@ class TabConfigWidget(QWidget):
         else:
             aplicar_estado_validacao_campo(self.txt_corpo_email, "")
 
-        emails_ign = normalizar_lista_emails(self.txt_ignorar_emails.toPlainText())
+        emails_ign = self.txt_ignorar_emails.obter_emails()
+        self.lbl_qtd_ignorados.setText(f"{len(emails_ign)} cadastrado(s)")
         emails_ruins = [e for e in emails_ign if not email_parece_valido(e)]
         if emails_ruins:
             aplicar_estado_validacao_campo(
-                self.txt_ignorar_emails,
+                self.txt_ignorar_emails.tabela,
                 "warning",
                 f"Verifique o formato de e-mail ignorado: {', '.join(emails_ruins[:3])}",
             )
             avisos.append(f"E-mail ignorado incompleto ({emails_ruins[0]})")
         else:
-            aplicar_estado_validacao_campo(self.txt_ignorar_emails, "")
+            aplicar_estado_validacao_campo(self.txt_ignorar_emails.tabela, "")
 
         pode_salvar = not erros and ch > 0.0 and bool(s_ini) and bool(s_emi)
         self.btn_salvar.setEnabled(pode_salvar)
@@ -600,7 +593,7 @@ class TabConfigWidget(QWidget):
         base.percentual_minimo_carga = round(self.spin_pct_carga.value() / 100.0, 4)
         base.percentual_minimo_encontros = round(self.spin_pct_encontros.value() / 100.0, 4)
         base.tempo_minimo_presenca_minutos = int(self.spin_tempo_min.value())
-        base.ignorar_emails = normalizar_lista_emails(self.txt_ignorar_emails.toPlainText())
+        base.ignorar_emails = self.txt_ignorar_emails.obter_emails()
         base.assunto_email = self.txt_assunto_email.text().strip() or DEFAULT_ASSUNTO_EMAIL
         base.corpo_email = self.txt_corpo_email.toPlainText()
         base.campos_editados_manualmente = sorted(editados)

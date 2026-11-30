@@ -853,10 +853,56 @@ class TestGuiBase(unittest.TestCase):
             janela.tab_config.txt_data_fim._ao_finalizar_edicao()
             self.assertEqual(janela.tab_config.txt_data_fim.text(), "20/09/2026")
 
-            # E-mails ignorados normalizam ao sair do campo e corpo vazio desabilita salvar para evitar alerta
-            janela.tab_config.txt_ignorar_emails.setPlainText("Apoio <apoio@anm.gov.br>, apoio@anm.gov.br")
-            janela.tab_config.txt_ignorar_emails.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
-            self.assertEqual(janela.tab_config.txt_ignorar_emails.toPlainText(), "apoio@anm.gov.br")
+            # E-mails ignorados: adição individual, opção em lote (vários), remoção e contador
+            from PySide6.QtCore import QMimeData
+            ign = janela.tab_config.txt_ignorar_emails
+            ign.setPlainText("")
+            self.assertEqual(ign.obter_emails(), [])
+            self.assertFalse(ign.btn_adicionar.isEnabled())
+
+            QTest.keyClicks(ign.txt_novo_email, "incompleto")
+            self.assertFalse(ign.btn_adicionar.isEnabled())
+            ign.txt_novo_email.clear()
+            QTest.keyClicks(ign.txt_novo_email, "ins trutor!@anm.gov.br")
+            self.assertEqual(ign.txt_novo_email.text(), "instrutor@anm.gov.br")
+            self.assertTrue(ign.btn_adicionar.isEnabled())
+            ign.btn_adicionar.click()
+            self.assertEqual(ign.obter_emails(), ["instrutor@anm.gov.br"])
+            self.assertEqual(ign.txt_novo_email.text(), "")
+
+            mime = QMimeData()
+            mime.setText("Instrutor 2 <instrutor2@anm.gov.br>")
+            ign.txt_novo_email.insertFromMimeData(mime)
+            self.assertEqual(ign.txt_novo_email.text(), "instrutor2@anm.gov.br")
+            ign.txt_novo_email.clear()
+
+            from gui.widgets.email_input import _DialogLoteEmails
+            dlg_lote = _DialogLoteEmails(ign.obter_emails())
+            dlg_lote.txt_lote.setPlainText(
+                "instrutor@anm.gov.br\n"
+                "organizador1@anm.gov.br\n"
+                "linha_invalida\n"
+                "Apoio <apoio@anm.gov.br>"
+            )
+            self.assertTrue(dlg_lote.btn_confirmar.isEnabled())
+            self.assertEqual(dlg_lote.emails_aprovados, ["organizador1@anm.gov.br", "apoio@anm.gov.br"])
+            add_qtd, ign_qtd = ign.adicionar_em_lote(dlg_lote.txt_lote.toPlainText())
+            self.assertEqual(add_qtd, 2)
+            self.assertEqual(ign_qtd, 2)
+            self.assertEqual(
+                ign.obter_emails(),
+                ["instrutor@anm.gov.br", "organizador1@anm.gov.br", "apoio@anm.gov.br"],
+            )
+            self.assertEqual(janela.tab_config.lbl_qtd_ignorados.text(), "3 cadastrado(s)")
+            dlg_lote.close()
+
+            ign.remover_email("organizador1@anm.gov.br")
+            self.assertEqual(ign.obter_emails(), ["instrutor@anm.gov.br", "apoio@anm.gov.br"])
+
+            # Compatibilidade de texto + persistência mesmo após recalcular CSVs
+            ign.setPlainText("Apoio <apoio@anm.gov.br>, apoio@anm.gov.br")
+            ign.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
+            self.assertEqual(ign.toPlainText(), "apoio@anm.gov.br")
 
             janela.tab_config.txt_corpo_email.setPlainText("")
             self.assertFalse(janela.tab_config.btn_salvar.isEnabled())
