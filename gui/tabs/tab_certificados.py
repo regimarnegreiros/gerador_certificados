@@ -57,7 +57,7 @@ class TabCertificadosWidget(QWidget):
     certificados_atualizados = Signal()
     log_solicitado = Signal(str, str)
     avancar_solicitado = Signal()
-    solicitar_teste_ambiente = Signal()
+    solicitar_teste_ambiente = Signal(bool)
     solicitar_diagnostico_ambiente = Signal()
 
     def __init__(self, executar_worker_fn, raiz_dados: Path, parent=None):
@@ -79,7 +79,7 @@ class TabCertificadosWidget(QWidget):
         layout.setSpacing(10)
 
         self.banner_diagnostico = BannerDiagnosticoWidget(self)
-        self.banner_diagnostico.solicitar_teste_com.connect(self.solicitar_teste_ambiente.emit)
+        self.banner_diagnostico.solicitar_acao.connect(self.solicitar_teste_ambiente.emit)
         self.banner_diagnostico.solicitar_detalhes.connect(self.solicitar_diagnostico_ambiente.emit)
         layout.addWidget(self.banner_diagnostico)
 
@@ -372,10 +372,10 @@ class TabCertificadosWidget(QWidget):
 
     def atualizar_diagnostico(self, relatorio: Optional[RelatorioDiagnosticoAmbiente]) -> None:
         if relatorio is None:
-            self.banner_diagnostico.atualizar_de_itens([], rotulo_testar="Verificar PowerPoint")
+            self.banner_diagnostico.atualizar_de_itens([], rotulo_padrao_ok="Testar Ambiente")
             return
         itens = [it for it in (relatorio.obter("powerpoint"), relatorio.obter("recursos")) if it is not None]
-        self.banner_diagnostico.atualizar_de_itens(itens, rotulo_testar="Verificar PowerPoint")
+        self.banner_diagnostico.atualizar_de_itens(itens, rotulo_padrao_ok="Testar Ambiente")
 
     def _verificar_prereq_certificados(self) -> bool:
         """Verifica rapidamente PowerPoint e permissões antes de iniciar worker."""
@@ -387,9 +387,9 @@ class TabCertificadosWidget(QWidget):
             parent=self,
             banner=self.banner_diagnostico,
             itens=itens,
-            rotulo_testar="Verificar PowerPoint",
             titulo_alerta="PowerPoint / Ambiente necessário",
             prefixo_alerta="Não é possível emitir os certificados no momento:",
+            rotulo_padrao_ok="Testar Ambiente",
         )
 
     def acao_executar(self) -> None:

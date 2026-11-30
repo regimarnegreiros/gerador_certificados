@@ -1115,9 +1115,12 @@ class TestGuiBase(unittest.TestCase):
             self.assertEqual(janela.btn_status_ambiente.property("nivel"), "ERRO")
             self.assertIn("bloqueio", janela.btn_status_ambiente.text().lower())
             self.assertEqual(janela.tab_certificados.banner_diagnostico.nivel_atual, "ERRO")
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.btn_testar.text(), "Testar PowerPoint")
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.btn_detalhes.text(), "Como Resolver")
             self.assertIn("PowerPoint", janela.tab_certificados.banner_diagnostico.lbl_titulo.text())
             self.assertFalse(janela.tab_certificados.banner_diagnostico.lbl_orientacao.isHidden())
             self.assertEqual(janela.tab_emails.banner_diagnostico.nivel_atual, "ERRO")
+            self.assertEqual(janela.tab_emails.banner_diagnostico.btn_testar.text(), "Testar Conexão Outlook")
             self.assertIn("Novo Outlook", janela.tab_emails.banner_diagnostico.lbl_titulo.text())
             janela.tabs.setCurrentIndex(3)
             QApplication.processEvents()
@@ -1186,7 +1189,36 @@ class TestGuiBase(unittest.TestCase):
             self.assertEqual(janela.btn_status_ambiente.property("nivel"), "OK")
             self.assertEqual(janela.btn_status_ambiente.text(), "Ambiente: Pronto")
             self.assertEqual(janela.tab_certificados.banner_diagnostico.nivel_atual, "OK")
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.btn_testar.text(), "Testar Ambiente")
             self.assertEqual(janela.tab_emails.banner_diagnostico.nivel_atual, "OK")
+            self.assertEqual(janela.tab_emails.banner_diagnostico.btn_testar.text(), "Testar Conexão Outlook")
+
+            # 5. Semântica consistente quando apenas uma planilha Excel está aberta
+            relatorio_excel_aberto = diag_mod.RelatorioDiagnosticoAmbiente(
+                itens=[
+                    diag_mod.StatusItemDiagnostico("powerpoint", "Microsoft PowerPoint", "OK", "PowerPoint pronto."),
+                    diag_mod.StatusItemDiagnostico("outlook", "Microsoft Outlook Clássico", "OK", "Outlook pronto."),
+                    diag_mod.StatusItemDiagnostico("conta_outlook", "Conta / Login do Outlook", "OK", "Conectado."),
+                    diag_mod.StatusItemDiagnostico(
+                        "recursos",
+                        "Recursos Globais e Pastas",
+                        "AVISO",
+                        "Planilha Excel aberta detectada (~$relatorio.xlsx). Feche-a antes de continuar.",
+                        orientacao="Salve e feche a planilha aberta no Excel e clique em 'Reverificar Arquivos'.",
+                        detalhes={"temporarios": ["~$relatorio.xlsx"]},
+                    ),
+                ],
+                executado_em="30/11/2026 12:55:00",
+                modo_completo=False,
+            )
+            janela._aplicar_relatorio_ambiente(relatorio_excel_aberto)
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.nivel_atual, "AVISO")
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.btn_testar.text(), "Reverificar Arquivos")
+            self.assertEqual(janela.tab_certificados.banner_diagnostico.btn_detalhes.text(), "Ver Detalhes")
+            self.assertFalse(janela.tab_certificados.banner_diagnostico._proximo_testar_com)
+            with patch.object(janela, "executar_diagnostico_ambiente") as mock_diag_leve:
+                janela.tab_certificados.banner_diagnostico.btn_testar.click()
+                mock_diag_leve.assert_called_once_with(testar_com=False, assincrono=False)
 
             dlg.close()
 

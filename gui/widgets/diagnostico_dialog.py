@@ -76,16 +76,49 @@ def formatar_relatorio_texto(relatorio: RelatorioDiagnosticoAmbiente) -> str:
     return "\n".join(linhas)
 
 
+def _sugerir_rotulos_banner(
+    itens: Sequence[StatusItemDiagnostico],
+    rotulo_padrao_ok: str,
+) -> tuple[str, bool, str]:
+    """Retorna (rotulo_acao, precisa_teste_com, rotulo_detalhes) coerente com o item de maior severidade."""
+    if not itens:
+        return (rotulo_padrao_ok, True, "Diagnóstico")
+
+    item_topo = max(itens, key=lambda it: _ORDEM_SEVERIDADE.get(it.nivel, 0))
+    if item_topo.nivel == "ERRO":
+        rotulo_detalhes = "Como Resolver"
+    elif item_topo.nivel == "AVISO":
+        rotulo_detalhes = "Ver Detalhes"
+    else:
+        rotulo_detalhes = "Detalhes"
+
+    if item_topo.nivel == "OK":
+        return (rotulo_padrao_ok, True, rotulo_detalhes)
+
+    if item_topo.chave in ("outlook", "conta_outlook"):
+        return ("Testar Conexão Outlook", True, rotulo_detalhes)
+    if item_topo.chave == "powerpoint":
+        return ("Testar PowerPoint", True, rotulo_detalhes)
+    if item_topo.chave == "recursos":
+        det = item_topo.detalhes or {}
+        if det.get("temporarios"):
+            return ("Reverificar Arquivos", False, rotulo_detalhes)
+        return ("Reverificar Ambiente", False, rotulo_detalhes)
+
+    return (rotulo_padrao_ok, True, rotulo_detalhes)
+
+
 def exibir_bloqueios_se_houver(
     parent: QWidget,
     banner: "BannerDiagnosticoWidget",
     itens: Sequence[StatusItemDiagnostico],
-    rotulo_testar: str,
-    titulo_alerta: str,
-    prefixo_alerta: str,
+    rotulo_testar: Optional[str] = None,
+    titulo_alerta: str = "Pré-requisitos",
+    prefixo_alerta: str = "Verifique os itens abaixo:",
+    rotulo_padrao_ok: str = "Testar Ambiente",
 ) -> bool:
     """Atualiza o banner inline e exibe alerta legível se existir algum bloqueio ('ERRO')."""
-    banner.atualizar_de_itens(itens, rotulo_testar=rotulo_testar)
+    banner.atualizar_de_itens(itens, rotulo_testar=rotulo_testar, rotulo_padrao_ok=rotulo_padrao_ok)
     erros = [it for it in itens if it.nivel == "ERRO"]
     if not erros:
         return True
@@ -104,6 +137,7 @@ def exibir_bloqueios_se_houver(
 class BannerDiagnosticoWidget(QFrame):
     """Faixa compacta e compartilhada de alerta/status preventivo para as Abas 4 e 5."""
 
+    solicitar_acao = Signal(bool)
     solicitar_teste_com = Signal()
     solicitar_detalhes = Signal()
 
@@ -113,6 +147,7 @@ class BannerDiagnosticoWidget(QFrame):
         self.setProperty("nivel", "AVISO")
         self.nivel_atual = "AVISO"
         self.itens_atuais: Sequence[StatusItemDiagnostico] = ()
+        self._proximo_testar_com = True
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 9)
@@ -138,10 +173,10 @@ class BannerDiagnosticoWidget(QFrame):
         col_btns = QHBoxLayout()
         col_btns.setSpacing(6)
 
-        self.btn_testar = QPushButton("Testar Conexão")
+        self.btn_testar = QPushButton("Testar Ambiente")
         self.btn_testar.setProperty("class", "Secondary")
         self.btn_testar.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_testar.clicked.connect(self.solicitar_teste_com.emit)
+        self.btn_testar.clicked.connect(self._ao_clicar_acao_principal)
 
         self.btn_detalhes = QPushButton("Diagnóstico")
         self.btn_detalhes.setProperty("class", "Secondary")
@@ -154,14 +189,23 @@ class BannerDiagnosticoWidget(QFrame):
         layout.addLayout(col_txt, 1)
         layout.addLayout(col_btns)
 
+    def _ao_clicar_acao_principal(self) -> None:
+        self.solicitar_acao.emit(self._proximo_testar_com)
+        if self._proximo_testar_com:
+            self.solicitar_teste_com.emit()
+
     def atualizar_de_itens(
         self,
         itens: Sequence[StatusItemDiagnostico],
-        rotulo_testar: str = "Testar Conexão",
+        rotulo_testar: Optional[str] = None,
+        rotulo_padrao_ok: str = "Testar Ambiente",
     ) -> None:
         """Atualiza o banner com base em um ou mais itens de diagnóstico."""
         self.itens_atuais = list(itens)
-        self.btn_testar.setText(rotulo_testar)
+        rotulo_sug, precisa_com, rotulo_det = _sugerir_rotulos_banner(self.itens_atuais, rotulo_padrao_ok)
+        self._proximo_testar_com = precisa_com
+        self.btn_testar.setText(rotulo_testar if rotulo_testar else rotulo_sug)
+        self.btn_detalhes.setText(rotulo_det)
 
         if not self.itens_atuais:
             self.nivel_atual = "AVISO"
@@ -171,7 +215,6 @@ class BannerDiagnosticoWidget(QFrame):
                 f"font-weight: 700; font-size: 9.5pt; color: {COR_AVISO}; border: none; background: transparent;"
             )
             self.lbl_orientacao.setVisible(False)
-            self.btn_detalhes.setText("Diagnóstico")
             repolish_widget(self)
             return
 
@@ -183,15 +226,12 @@ class BannerDiagnosticoWidget(QFrame):
         if item_topo.nivel == "ERRO":
             cor_tit = COR_ERRO
             prefixo = "Bloqueio"
-            self.btn_detalhes.setText("Como Resolver")
         elif item_topo.nivel == "AVISO":
             cor_tit = COR_AVISO
             prefixo = "Atenção"
-            self.btn_detalhes.setText("Verificar")
         else:
             cor_tit = COR_SUCESSO
             prefixo = "Pronto"
-            self.btn_detalhes.setText("Detalhes")
 
         self.lbl_titulo.setStyleSheet(
             f"font-weight: 700; font-size: 9.5pt; color: {cor_tit}; border: none; background: transparent;"

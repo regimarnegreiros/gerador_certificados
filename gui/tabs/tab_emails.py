@@ -41,7 +41,7 @@ class TabEmailsWidget(QWidget):
     """Aba 5: Teste de rascunho e disparo em lote via Microsoft Outlook."""
 
     log_solicitado = Signal(str, str)
-    solicitar_teste_ambiente = Signal()
+    solicitar_teste_ambiente = Signal(bool)
     solicitar_diagnostico_ambiente = Signal()
 
     def __init__(self, executar_worker_fn, parent=None):
@@ -59,7 +59,7 @@ class TabEmailsWidget(QWidget):
         layout.setSpacing(10)
 
         self.banner_diagnostico = BannerDiagnosticoWidget(self)
-        self.banner_diagnostico.solicitar_teste_com.connect(self.solicitar_teste_ambiente.emit)
+        self.banner_diagnostico.solicitar_acao.connect(self.solicitar_teste_ambiente.emit)
         self.banner_diagnostico.solicitar_detalhes.connect(self.solicitar_diagnostico_ambiente.emit)
         layout.addWidget(self.banner_diagnostico)
 
@@ -303,10 +303,10 @@ class TabEmailsWidget(QWidget):
 
     def atualizar_diagnostico(self, relatorio: Optional[RelatorioDiagnosticoAmbiente]) -> None:
         if relatorio is None:
-            self.banner_diagnostico.atualizar_de_itens([], rotulo_testar="Testar Conexão Outlook")
+            self.banner_diagnostico.atualizar_de_itens([], rotulo_padrao_ok="Testar Conexão Outlook")
             return
         itens = [it for it in (relatorio.obter("outlook"), relatorio.obter("conta_outlook")) if it is not None]
-        self.banner_diagnostico.atualizar_de_itens(itens, rotulo_testar="Testar Conexão Outlook")
+        self.banner_diagnostico.atualizar_de_itens(itens, rotulo_padrao_ok="Testar Conexão Outlook")
 
     def _verificar_prereq_outlook_antes_envio(self) -> bool:
         """Bloqueia antes de enviar se Novo Outlook, ausência de conta/perfil ou Offline estiverem ativos."""
@@ -315,9 +315,9 @@ class TabEmailsWidget(QWidget):
             parent=self,
             banner=self.banner_diagnostico,
             itens=itens,
-            rotulo_testar="Testar Conexão Outlook",
             titulo_alerta="Outlook Clássico / Login necessário",
             prefixo_alerta="Não é possível enviar e-mails no momento:",
+            rotulo_padrao_ok="Testar Conexão Outlook",
         )
 
     def acao_teste_outlook(self) -> None:

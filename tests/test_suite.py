@@ -2400,11 +2400,21 @@ class TestGeradorCertificados(unittest.TestCase):
         definir_modelo_global(arq_mod, raiz=raiz)
 
         (curso / "~$modelo_certificado.pptx").write_text("lock")
-        item_aviso = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
-        self.assertEqual(item_aviso.nivel, "AVISO")
-        self.assertIn("~$modelo_certificado.pptx", item_aviso.resumo)
-
+        item_aviso_ppt = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
+        self.assertEqual(item_aviso_ppt.nivel, "AVISO")
+        self.assertIn("~$modelo_certificado.pptx", item_aviso_ppt.resumo)
+        self.assertIn("powerpoint", item_aviso_ppt.resumo.lower())
+        self.assertNotIn("cadastre os recursos globais", item_aviso_ppt.orientacao.lower())
         (curso / "~$modelo_certificado.pptx").unlink()
+
+        (curso / "~$relatorio_presenca.xlsx").write_text("lock")
+        item_aviso_xls = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
+        self.assertEqual(item_aviso_xls.nivel, "AVISO")
+        self.assertIn("planilha excel", item_aviso_xls.resumo.lower())
+        self.assertNotIn("powerpoint", item_aviso_xls.resumo.lower())
+        self.assertIn("reverificar arquivos", item_aviso_xls.orientacao.lower())
+
+        (curso / "~$relatorio_presenca.xlsx").unlink()
         item_ok = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
         self.assertEqual(item_ok.nivel, "OK")
 

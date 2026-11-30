@@ -304,16 +304,12 @@ class MainWindow(QMainWindow):
         self.tab_certificados.certificados_atualizados.connect(self._ao_certificados_atualizados)
         self.tab_certificados.log_solicitado.connect(self.log_panel.registrar_log)
         self.tab_certificados.avancar_solicitado.connect(lambda: self.tabs.setCurrentIndex(4))
-        self.tab_certificados.solicitar_teste_ambiente.connect(
-            lambda: self.executar_diagnostico_ambiente(testar_com=True, assincrono=True)
-        )
+        self.tab_certificados.solicitar_teste_ambiente.connect(self._executar_diagnostico_solicitado)
         self.tab_certificados.solicitar_diagnostico_ambiente.connect(self.abrir_diagnostico_ambiente)
 
         self.tab_emails = TabEmailsWidget(self._executar_worker)
         self.tab_emails.log_solicitado.connect(self.log_panel.registrar_log)
-        self.tab_emails.solicitar_teste_ambiente.connect(
-            lambda: self.executar_diagnostico_ambiente(testar_com=True, assincrono=True)
-        )
+        self.tab_emails.solicitar_teste_ambiente.connect(self._executar_diagnostico_solicitado)
         self.tab_emails.solicitar_diagnostico_ambiente.connect(self.abrir_diagnostico_ambiente)
 
         self.tabs.addTab(self.tab_arquivos, "1. Arquivos e Horários")
@@ -558,6 +554,11 @@ class MainWindow(QMainWindow):
             self.tab_certificados.atualizar_diagnostico(relatorio)
         if hasattr(self, "tab_emails") and hasattr(self.tab_emails, "atualizar_diagnostico"):
             self.tab_emails.atualizar_diagnostico(relatorio)
+
+    def _executar_diagnostico_solicitado(self, testar_com: bool = True) -> None:
+        """Executa reverificação leve imediata (arquivos) ou teste completo COM conforme contexto."""
+        usar_com = bool(testar_com)
+        self.executar_diagnostico_ambiente(testar_com=usar_com, assincrono=usar_com)
 
     def executar_diagnostico_ambiente(
         self,
