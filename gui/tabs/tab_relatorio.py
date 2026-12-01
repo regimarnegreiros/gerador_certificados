@@ -437,7 +437,7 @@ class TabRelatorioWidget(QWidget):
             QMessageBox.warning(
                 self,
                 "Configurações inválidas",
-                "Corrija os campos na aba '2. Dados e E-mail':\n\n" + "\n".join(exc.errors),
+                "Corrija os campos na aba '2. Dados e Critérios':\n\n" + "\n".join(exc.errors),
             )
             return None
 

@@ -1,22 +1,28 @@
 """
-Aba 5: Conferência por rascunho no Microsoft Outlook e disparo em massa
-com tabela de status em tempo real e exportação do log de envio.
+Aba 5: Edição de assunto e mensagem do e-mail, conferência por rascunho no
+Microsoft Outlook e disparo em massa com tabela de status e log de envio.
 """
 
+import math
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 import pandas as pd
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -26,8 +32,21 @@ from PySide6.QtWidgets import (
 from core.app_paths import obter_pasta_saida_curso
 from core.caminhos import existe_com_fallback
 from core.certificados import carregar_relatorio_presenca, filtrar_aptos
-from core.config import ConfigValidationError, CursoConfig, email_parece_valido, obter_configuracao
-from core.emails import enviar_email_teste, enviar_todos_emails, localizar_certificado_pdf
+from core.config import (
+    ConfigValidationError,
+    CursoConfig,
+    DEFAULT_ASSUNTO_EMAIL,
+    carregar_curso_json,
+    email_parece_valido,
+    obter_configuracao,
+)
+from core.cursos_repo import salvar_curso
+from core.emails import (
+    criar_corpo_email,
+    enviar_email_teste,
+    enviar_todos_emails,
+    localizar_certificado_pdf,
+)
 from core.diagnostico import RelatorioDiagnosticoAmbiente
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
@@ -37,9 +56,51 @@ from gui.widgets.email_input import CampoEmailLineEdit
 from gui.workers import BaseTaskWorker
 
 
-class TabEmailsWidget(QWidget):
-    """Aba 5: Teste de rascunho e disparo em lote via Microsoft Outlook."""
+class _CorpoEmailAutoEdit(QPlainTextEdit):
+    """Editor que expande automaticamente em altura conforme o tamanho do texto."""
 
+    def __init__(self, altura_minima: int = 145, parent=None):
+        super().__init__(parent)
+        self._altura_minima = altura_minima
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.textChanged.connect(self.ajustar_altura)
+        self.document().documentLayout().documentSizeChanged.connect(lambda _s: self.ajustar_altura())
+        self.ajustar_altura()
+
+    def ajustar_altura(self) -> None:
+        doc = self.document()
+        doc_layout = doc.documentLayout()
+        altura_blocos = 0.0
+        bloco = doc.begin()
+        while bloco.isValid():
+            altura_blocos += float(doc_layout.blockBoundingRect(bloco).height())
+            bloco = bloco.next()
+        if altura_blocos <= 0.0:
+            qtd_linhas = max(1.0, float(doc.size().height()))
+            altura_blocos = qtd_linhas * float(self.fontMetrics().lineSpacing())
+        margens = self.contentsMargins()
+        doc_margin = float(doc.documentMargin()) * 2.0
+        altura = int(math.ceil(altura_blocos + doc_margin + margens.top() + margens.bottom() + 24))
+        nova_h = max(self._altura_minima, altura)
+        if self.height() != nova_h or self.minimumHeight() != nova_h:
+            self.setFixedHeight(nova_h)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.ajustar_altura()
+
+    def wheelEvent(self, event) -> None:
+        if abs(event.angleDelta().y()) >= abs(event.angleDelta().x()):
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+
+class TabEmailsWidget(QWidget):
+    """Aba 5: Assunto/mensagem, teste de rascunho e disparo em lote via Microsoft Outlook."""
+
+    curso_atualizado = Signal(object)
     log_solicitado = Signal(str, str)
     solicitar_teste_ambiente = Signal(bool)
     solicitar_diagnostico_ambiente = Signal()
@@ -51,36 +112,98 @@ class TabEmailsWidget(QWidget):
         self._cfg: Optional[CursoConfig] = None
         self._df_aptos: pd.DataFrame = pd.DataFrame()
         self._ultimo_log: Optional[Path] = None
+        self._carregando_email = False
+        self._pode_testar_dest = False
+        self._pode_enviar_lote = False
         self._construir_ui()
 
     def _construir_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
 
         self.banner_diagnostico = BannerDiagnosticoWidget(self, ocultar_quando_ok=True)
         self.banner_diagnostico.solicitar_acao.connect(self.solicitar_teste_ambiente.emit)
         self.banner_diagnostico.solicitar_detalhes.connect(self.solicitar_diagnostico_ambiente.emit)
-        layout.addWidget(self.banner_diagnostico)
+        root.addWidget(self.banner_diagnostico)
 
-        # Card 1: Teste de conferência no Outlook
-        card_teste = QFrame()
-        card_teste.setProperty("class", "Card")
-        tst_v = QVBoxLayout(card_teste)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+
+        conteudo = QWidget()
+        conteudo.setObjectName("ScrollAreaContent")
+        layout = QVBoxLayout(conteudo)
+        layout.setContentsMargins(2, 2, 8, 4)
+        layout.setSpacing(10)
+
+        # Card 1: Assunto e Mensagem do E-mail (antes da Conferência Prévia)
+        self.card_email = QFrame()
+        self.card_email.setProperty("class", "Card")
+        em_v = QVBoxLayout(self.card_email)
+        em_v.setContentsMargins(14, 12, 14, 12)
+        em_v.setSpacing(8)
+
+        topo_em = QHBoxLayout()
+        lbl_em = QLabel("1. Assunto e Mensagem do E-mail (Outlook)")
+        lbl_em.setProperty("class", "SectionHeader")
+        btn_preview = QPushButton("Pré-visualizar E-mail")
+        btn_preview.clicked.connect(self._ao_previsualizar_email)
+        self.btn_salvar_email = QPushButton("Salvar Mensagem")
+        self.btn_salvar_email.clicked.connect(lambda: self.salvar_mensagem_email(exibir_alerta_erro=True))
+        topo_em.addWidget(lbl_em, 1)
+        topo_em.addWidget(btn_preview)
+        topo_em.addWidget(self.btn_salvar_email)
+        em_v.addLayout(topo_em)
+
+        marcadores_row = QHBoxLayout()
+        lbl_marcadores = QLabel("Inserir marcador no texto:")
+        lbl_marcadores.setProperty("class", "MutedText")
+        btn_tag_nome = QPushButton("+ Inserir {nome}")
+        btn_tag_nome.clicked.connect(lambda: self._inserir_marcador("{nome}"))
+        btn_tag_curso = QPushButton("+ Inserir {CURSO}")
+        btn_tag_curso.clicked.connect(lambda: self._inserir_marcador("{CURSO}"))
+        marcadores_row.addWidget(lbl_marcadores)
+        marcadores_row.addWidget(btn_tag_nome)
+        marcadores_row.addWidget(btn_tag_curso)
+        marcadores_row.addStretch(1)
+        em_v.addLayout(marcadores_row)
+
+        form_em = QFormLayout()
+        form_em.setSpacing(8)
+        self.txt_assunto_email = QLineEdit()
+        self.txt_assunto_email.textChanged.connect(self._ao_editar_mensagem_email)
+        self.txt_corpo_email = _CorpoEmailAutoEdit(altura_minima=145)
+        self.txt_corpo_email.textChanged.connect(self._ao_editar_mensagem_email)
+        form_em.addRow("Assunto:", self.txt_assunto_email)
+        form_em.addRow("Corpo:", self.txt_corpo_email)
+        em_v.addLayout(form_em)
+
+        self.lbl_validacao_email = QLabel("")
+        self.lbl_validacao_email.setWordWrap(True)
+        self.lbl_validacao_email.setVisible(False)
+        em_v.addWidget(self.lbl_validacao_email)
+
+        layout.addWidget(self.card_email)
+
+        # Card 2: Conferência prévia no Outlook
+        self.card_teste = QFrame()
+        self.card_teste.setProperty("class", "Card")
+        tst_v = QVBoxLayout(self.card_teste)
         tst_v.setContentsMargins(14, 12, 14, 12)
         tst_v.setSpacing(8)
 
-        lbl_tst = QLabel("1. Conferência Prévia (Abrir Rascunho no Outlook)")
+        lbl_tst = QLabel("2. Conferência Prévia (Abrir Rascunho no Outlook)")
         lbl_tst.setProperty("class", "SectionHeader")
         tst_v.addWidget(lbl_tst)
 
         linha_tst = QHBoxLayout()
         self.cmb_participante_teste = QComboBox()
-        self.cmb_participante_teste.setMinimumWidth(260)
+        self.cmb_participante_teste.setMinimumWidth(200)
         self.cmb_participante_teste.currentIndexChanged.connect(self._atualizar_estado_teste)
 
         self.txt_email_manual = CampoEmailLineEdit(placeholder="E-mail alternativo (opcional)")
-        self.txt_email_manual.setMinimumWidth(220)
+        self.txt_email_manual.setMinimumWidth(180)
         self.txt_email_manual.textChanged.connect(lambda _t: self._atualizar_estado_teste(finalizado=False))
         self.txt_email_manual.editingFinished.connect(lambda: self._atualizar_estado_teste(finalizado=True))
 
@@ -97,17 +220,17 @@ class TabEmailsWidget(QWidget):
         self.lbl_aviso_email_teste.setWordWrap(True)
         self.lbl_aviso_email_teste.setVisible(False)
         tst_v.addWidget(self.lbl_aviso_email_teste)
-        layout.addWidget(card_teste)
+        layout.addWidget(self.card_teste)
 
-        # Card 2: Disparo em massa e auditoria pré-envio
-        card_envio = QFrame()
-        card_envio.setProperty("class", "Card")
-        env_v = QVBoxLayout(card_envio)
+        # Card 3: Disparo em massa e auditoria pré-envio
+        self.card_envio = QFrame()
+        self.card_envio.setProperty("class", "Card")
+        env_v = QVBoxLayout(self.card_envio)
         env_v.setContentsMargins(14, 12, 14, 12)
         env_v.setSpacing(8)
 
         topo_env = QHBoxLayout()
-        lbl_env = QLabel("2. Disparo em Massa via Microsoft Outlook")
+        lbl_env = QLabel("3. Disparo em Massa via Microsoft Outlook")
         lbl_env.setProperty("class", "SectionHeader")
 
         self.btn_enviar_todos = QPushButton("Enviar para Todos os Aptos")
@@ -128,6 +251,7 @@ class TabEmailsWidget(QWidget):
         self.tabela_envio.setAlternatingRowColors(True)
         self.tabela_envio.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabela_envio.verticalHeader().setVisible(False)
+        self.tabela_envio.setMinimumHeight(210)
         ajustar_colunas_tabela(
             self.tabela_envio,
             larguras_minimas={0: 200, 1: 190, 2: 95, 3: 180},
@@ -149,16 +273,167 @@ class TabEmailsWidget(QWidget):
         rodape_log.addWidget(self.btn_salvar_log)
         env_v.addLayout(rodape_log)
 
-        layout.addWidget(card_envio, 1)
+        layout.addWidget(self.card_envio, 1)
+
+        self.scroll_area.setWidget(conteudo)
+        root.addWidget(self.scroll_area, 1)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.txt_corpo_email.ajustar_altura()
+        QTimer.singleShot(0, self.txt_corpo_email.ajustar_altura)
 
     def carregar_curso(self, pasta_curso: Path, cfg: CursoConfig) -> None:
         self._pasta_curso = pasta_curso
         self._cfg = cfg
+        self._carregando_email = True
+        try:
+            self.txt_assunto_email.blockSignals(True)
+            self.txt_corpo_email.blockSignals(True)
+            self.txt_assunto_email.setText(cfg.assunto_email or DEFAULT_ASSUNTO_EMAIL)
+            self.txt_corpo_email.setPlainText(cfg.corpo_email)
+        finally:
+            self.txt_assunto_email.blockSignals(False)
+            self.txt_corpo_email.blockSignals(False)
+            self._carregando_email = False
+        self.txt_corpo_email.ajustar_altura()
         self.tabela_envio.setRowCount(0)
         self.atualizar_dados()
 
+    def _inserir_marcador(self, marcador: str) -> None:
+        self.txt_corpo_email.insertPlainText(marcador)
+        self.txt_corpo_email.setFocus()
+
+    def _ao_previsualizar_email(self) -> None:
+        nome_curso = (self._cfg.nome_do_curso.strip() if self._cfg is not None else "") or "Curso Exemplo"
+        dados_sel = self.cmb_participante_teste.currentData() or {}
+        nome_exemplo = str(dados_sel.get("nome", "") or "").strip() or "Maria da Silva"
+        assunto = self.txt_assunto_email.text().strip() or DEFAULT_ASSUNTO_EMAIL
+        assunto_render = assunto.replace("{CURSO}", nome_curso).replace("{nome}", nome_exemplo)
+        corpo_render = criar_corpo_email(
+            nome=nome_exemplo,
+            template_corpo=self.txt_corpo_email.toPlainText(),
+            nome_curso=nome_curso,
+        )
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Pré-visualização do E-mail")
+        dlg.resize(560, 360)
+        v = QVBoxLayout(dlg)
+        lbl_ass = QLabel(f"Assunto: {assunto_render}")
+        lbl_ass.setStyleSheet("font-weight: 700; color: #071D41;")
+        lbl_ass.setWordWrap(True)
+        txt = QPlainTextEdit(corpo_render)
+        txt.setReadOnly(True)
+        btn_ok = QPushButton("Fechar")
+        btn_ok.clicked.connect(dlg.accept)
+        v.addWidget(lbl_ass)
+        v.addWidget(txt, 1)
+        v.addWidget(btn_ok, 0, Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
+
+    def _ao_editar_mensagem_email(self) -> None:
+        if self._carregando_email:
+            return
+        self._atualizar_estado_mensagem()
+
+    def _atualizar_estado_mensagem(self) -> None:
+        corpo_valido = bool(self.txt_corpo_email.toPlainText().strip())
+        if not corpo_valido:
+            aplicar_estado_validacao_campo(self.txt_corpo_email, "invalid", "O corpo do e-mail não pode ficar vazio.")
+            self.lbl_validacao_email.setStyleSheet("color: #C62828; font-size: 9pt; font-weight: 600;")
+            self.lbl_validacao_email.setText("O corpo do e-mail não pode ficar vazio.")
+            self.lbl_validacao_email.setVisible(True)
+        else:
+            aplicar_estado_validacao_campo(self.txt_corpo_email, "")
+            self.lbl_validacao_email.setText("")
+            self.lbl_validacao_email.setVisible(False)
+
+        self.btn_salvar_email.setEnabled(self._pasta_curso is not None and corpo_valido)
+        self.btn_salvar_email.setToolTip("" if corpo_valido else "Preencha o corpo do e-mail para salvar.")
+        self._atualizar_habilitacao_botoes_envio()
+
+    def _atualizar_habilitacao_botoes_envio(self) -> None:
+        corpo_valido = bool(self.txt_corpo_email.toPlainText().strip())
+        self.btn_teste_outlook.setEnabled(self._pode_testar_dest and corpo_valido)
+        self.btn_enviar_todos.setEnabled(self._pode_enviar_lote and corpo_valido)
+        if not corpo_valido:
+            msg_tip = "Preencha o corpo do e-mail na seção 1 antes de testar ou enviar."
+            self.btn_teste_outlook.setToolTip(msg_tip)
+            self.btn_enviar_todos.setToolTip(msg_tip)
+        else:
+            self.btn_teste_outlook.setToolTip("")
+            self.btn_enviar_todos.setToolTip("")
+
+    def tem_alteracoes_nao_salvas(self) -> bool:
+        """Retorna True se assunto ou corpo de e-mail diferem do último CursoConfig carregado/salvo."""
+        if self._cfg is None or self._pasta_curso is None:
+            return False
+        assunto_atual = self.txt_assunto_email.text().strip() or DEFAULT_ASSUNTO_EMAIL
+        assunto_ref = self._cfg.assunto_email or DEFAULT_ASSUNTO_EMAIL
+        return (
+            assunto_atual != assunto_ref
+            or self.txt_corpo_email.toPlainText() != self._cfg.corpo_email
+        )
+
+    def preservar_campos_email_em(self, destino: CursoConfig) -> bool:
+        """Mescla alterações não salvas de assunto/corpo sobre um CursoConfig externo."""
+        if self._cfg is None or self._pasta_curso is None:
+            return False
+        if self._cfg.id_curso and destino.id_curso and self._cfg.id_curso != destino.id_curso:
+            return False
+        assunto = self.txt_assunto_email.text().strip() or DEFAULT_ASSUNTO_EMAIL
+        corpo = self.txt_corpo_email.toPlainText()
+        alterado = False
+        if assunto != destino.assunto_email:
+            destino.assunto_email = assunto
+            alterado = True
+        if corpo != destino.corpo_email:
+            destino.corpo_email = corpo
+            alterado = True
+        return alterado
+
+    def salvar_mensagem_email(self, exibir_alerta_erro: bool = True) -> bool:
+        """Valida e persiste assunto e corpo do e-mail em curso.json."""
+        if self._pasta_curso is None or self._cfg is None:
+            return False
+
+        corpo = self.txt_corpo_email.toPlainText()
+        if not corpo.strip():
+            self._atualizar_estado_mensagem()
+            if exibir_alerta_erro:
+                QMessageBox.warning(self, "Mensagem inválida", "O corpo do e-mail não pode ficar vazio.")
+            return False
+
+        assunto = self.txt_assunto_email.text().strip() or DEFAULT_ASSUNTO_EMAIL
+        arq_json = self._pasta_curso / "curso.json"
+        if existe_com_fallback(arq_json):
+            candidato = carregar_curso_json(arq_json)
+        else:
+            candidato = CursoConfig.from_dict(self._cfg.to_dict())
+
+        candidato.assunto_email = assunto
+        candidato.corpo_email = corpo
+        salvar_curso(self._pasta_curso, candidato)
+        self._cfg = candidato
+
+        if self.txt_assunto_email.text().strip() != assunto:
+            self._carregando_email = True
+            try:
+                self.txt_assunto_email.setText(assunto)
+            finally:
+                self._carregando_email = False
+
+        self._atualizar_estado_mensagem()
+        self.curso_atualizado.emit(candidato)
+        self.log_solicitado.emit("sucesso", "Assunto e mensagem do e-mail salvos.")
+        return True
+
     def atualizar_dados(self) -> None:
         if self._pasta_curso is None:
+            self._pode_testar_dest = False
+            self._pode_enviar_lote = False
+            self._atualizar_estado_mensagem()
             return
 
         pasta_saida = obter_pasta_saida_curso(self._pasta_curso)
@@ -171,8 +446,7 @@ class TabEmailsWidget(QWidget):
         if caminho_rel is None:
             self._df_aptos = pd.DataFrame()
             self.lbl_auditoria_envio.setText("Relatório de presença não encontrado.")
-            self.btn_teste_outlook.setEnabled(False)
-            self.btn_enviar_todos.setEnabled(False)
+            self._pode_enviar_lote = False
         else:
             try:
                 df_rel = carregar_relatorio_presenca(caminho_rel)
@@ -208,12 +482,10 @@ class TabEmailsWidget(QWidget):
                 f"Aptos: {total}  |  Prontos para envio: {prontos}  |  "
                 f"Sem e-mail: {sem_email}  |  Sem PDF gerado: {sem_pdf}"
             )
-            pode_enviar = total > 0 and prontos > 0
-            self.btn_enviar_todos.setEnabled(pode_enviar)
-            self._atualizar_estado_teste(finalizado=False)
+            self._pode_enviar_lote = total > 0 and prontos > 0
 
-        if caminho_rel is None:
-            self._atualizar_estado_teste(finalizado=False)
+        self._atualizar_estado_teste(finalizado=False)
+        self._atualizar_estado_mensagem()
 
         logs_envio = sorted(
             [f for f in listar_arquivos_validos(pasta_logs, (".xlsx",)) if f.name.startswith("log_envio_")],
@@ -231,7 +503,8 @@ class TabEmailsWidget(QWidget):
             aplicar_estado_validacao_campo(self.txt_email_manual, "")
             self.lbl_aviso_email_teste.setText("")
             self.lbl_aviso_email_teste.setVisible(False)
-            self.btn_teste_outlook.setEnabled(False)
+            self._pode_testar_dest = False
+            self._atualizar_habilitacao_botoes_envio()
             return
 
         manual = self.txt_email_manual.text().strip()
@@ -243,7 +516,7 @@ class TabEmailsWidget(QWidget):
                 aplicar_estado_validacao_campo(self.txt_email_manual, "")
                 self.lbl_aviso_email_teste.setText("")
                 self.lbl_aviso_email_teste.setVisible(False)
-                self.btn_teste_outlook.setEnabled(True)
+                self._pode_testar_dest = True
             else:
                 estado = "invalid" if finalizado else "warning"
                 msg = "Digite um e-mail completo no padrão nome@dominio.com (ou deixe o campo em branco)."
@@ -251,7 +524,7 @@ class TabEmailsWidget(QWidget):
                 self.lbl_aviso_email_teste.setStyleSheet("color: #C62828; font-size: 9pt;" if finalizado else "color: #B45309; font-size: 9pt;")
                 self.lbl_aviso_email_teste.setText(msg)
                 self.lbl_aviso_email_teste.setVisible(True)
-                self.btn_teste_outlook.setEnabled(False)
+                self._pode_testar_dest = False
         else:
             aplicar_estado_validacao_campo(self.txt_email_manual, "")
             if not email_sel:
@@ -260,11 +533,12 @@ class TabEmailsWidget(QWidget):
                     "Participante selecionado não possui e-mail cadastrado; preencha o campo alternativo acima para testar."
                 )
                 self.lbl_aviso_email_teste.setVisible(True)
-                self.btn_teste_outlook.setEnabled(False)
+                self._pode_testar_dest = False
             else:
                 self.lbl_aviso_email_teste.setText("")
                 self.lbl_aviso_email_teste.setVisible(False)
-                self.btn_teste_outlook.setEnabled(True)
+                self._pode_testar_dest = True
+        self._atualizar_habilitacao_botoes_envio()
 
     def _adicionar_linha_status(self, reg: Dict[str, Any]) -> None:
         row = self.tabela_envio.rowCount()
@@ -308,6 +582,16 @@ class TabEmailsWidget(QWidget):
         itens = [it for it in (relatorio.obter("outlook"), relatorio.obter("conta_outlook")) if it is not None]
         self.banner_diagnostico.atualizar_de_itens(itens, rotulo_padrao_ok="Testar Conexão Outlook")
 
+    def _preparar_config_para_envio(self) -> Optional[Dict[str, Any]]:
+        if self.tem_alteracoes_nao_salvas() or not self.txt_corpo_email.toPlainText().strip():
+            if not self.salvar_mensagem_email(exibir_alerta_erro=True):
+                return None
+        try:
+            return obter_configuracao(self._pasta_curso)
+        except ConfigValidationError as exc:
+            QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
+            return None
+
     def acao_teste_outlook(self) -> None:
         if self._pasta_curso is None or self._df_aptos.empty:
             return
@@ -327,10 +611,8 @@ class TabEmailsWidget(QWidget):
             QMessageBox.warning(self, "PDF não encontrado", f"Gere o certificado de '{nome}' antes de testar o envio.")
             return
 
-        try:
-            config = obter_configuracao(self._pasta_curso)
-        except ConfigValidationError as exc:
-            QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
+        config = self._preparar_config_para_envio()
+        if config is None:
             return
 
         worker = BaseTaskWorker(
@@ -359,10 +641,8 @@ class TabEmailsWidget(QWidget):
         if self._pasta_curso is None or self._df_aptos.empty:
             return
 
-        try:
-            config = obter_configuracao(self._pasta_curso)
-        except ConfigValidationError as exc:
-            QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
+        config = self._preparar_config_para_envio()
+        if config is None:
             return
 
         total = len(self._df_aptos)

@@ -218,7 +218,7 @@ class TabArquivosWidget(QWidget):
         # Rodapé de navegação
         rodape = QHBoxLayout()
         rodape.addStretch(1)
-        self.btn_avancar = QPushButton("Avançar para Dados e E-mail →")
+        self.btn_avancar = QPushButton("Avançar para Dados e Critérios →")
         self.btn_avancar.setObjectName("PrimaryButton")
         self.btn_avancar.clicked.connect(self.avancar_solicitado.emit)
         rodape.addWidget(self.btn_avancar)

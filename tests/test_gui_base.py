@@ -768,12 +768,16 @@ class TestGuiBase(unittest.TestCase):
         janela.tab_config.txt_data_fim._ao_limpar_data()
         self.assertEqual(janela.tab_config.txt_data_fim.text(), "")
 
-        # 4. Corpo do e-mail cresce dinamicamente com o tamanho do texto
-        h_inicial = janela.tab_config.txt_corpo_email.height()
-        texto_longo = "\n".join([f"Linha complementar {i} sobre o certificado do curso." for i in range(1, 25)])
-        janela.tab_config.txt_corpo_email.setPlainText(texto_longo)
+        # 4. Aba 2 agora foca em Dados e Critérios; Corpo do e-mail fica na Aba 5 e cresce dinamicamente
+        self.assertEqual(janela.tabs.tabText(1), "2. Dados e Critérios")
+        self.assertFalse(hasattr(janela.tab_config, "txt_corpo_email"))
+        janela.tabs.setCurrentIndex(4)
         self.app.processEvents()
-        h_expandido = janela.tab_config.txt_corpo_email.height()
+        h_inicial = janela.tab_emails.txt_corpo_email.height()
+        texto_longo = "\n".join([f"Linha complementar {i} sobre o certificado do curso." for i in range(1, 25)])
+        janela.tab_emails.txt_corpo_email.setPlainText(texto_longo)
+        self.app.processEvents()
+        h_expandido = janela.tab_emails.txt_corpo_email.height()
         self.assertGreater(h_expandido, h_inicial + 150)
 
         janela.close()
@@ -968,8 +972,9 @@ class TestGuiBase(unittest.TestCase):
             ign.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
             self.assertEqual(ign.toPlainText(), "apoio@anm.gov.br")
 
-            janela.tab_config.txt_corpo_email.setPlainText("")
-            self.assertFalse(janela.tab_config.btn_salvar.isEnabled())
+            janela.tab_emails.txt_corpo_email.setPlainText("")
+            self.assertFalse(janela.tab_emails.btn_salvar_email.isEnabled())
+            janela.tab_emails.txt_corpo_email.setPlainText("Mensagem restaurada.")
 
             # Selecionar pessoas das listas (Convidados, Presenças e Servidores) sem digitar e-mail
             arq_conv_sel = staging / "conv_sel.csv"
@@ -1322,6 +1327,109 @@ class TestGuiBase(unittest.TestCase):
         self.assertEqual(tbl.verticalScrollBar().maximum(), 0)
         self.assertFalse(tbl.verticalScrollBar().isVisible())
         self.assertTrue(janela.tab_arquivos.btn_avancar.isVisibleTo(janela.tab_arquivos))
+        janela.close()
+
+    def test_aba5_assunto_e_mensagem_antes_de_conferencia_previa_e_persiste_no_rascunho(self):
+        from pptx import Presentation
+        from PySide6.QtWidgets import QMessageBox
+        from pypdf import PdfWriter
+        import core.emails as email_mod
+        from core.app_paths import obter_pasta_saida_curso
+        from core.cursos_repo import obter_curso
+
+        raiz = self.temp_dir / "dados_aba5_email"
+        staging = self.temp_dir / "staging_aba5"
+        staging.mkdir(parents=True, exist_ok=True)
+
+        arq_serv = staging / "servidores.xlsx"
+        pd.DataFrame({
+            "NOME SERVIDOR": ["ALICE SILVA"],
+            "UORG": ["SGP"],
+            "EMAIL": ["alice@anm.gov.br"],
+        }).to_excel(arq_serv, index=False)
+
+        arq_mod = staging / "modelo.pptx"
+        prs = Presentation()
+        prs.slides.add_slide(prs.slide_layouts[6])
+        prs.save(arq_mod)
+
+        arq_conv = staging / "conv.csv"
+        arq_conv.write_text("Relatório\nData\nNome\nALICE SILVA <alice@anm.gov.br>\n", encoding="utf-8")
+
+        arq_pres = staging / "dia_1.csv"
+        arq_pres.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/10/26, 8:00:00 AM\n"
+            "Hora de término\t8/10/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\nNome\tEmail\tDuração da Reunião\n"
+            "Alice Silva\talice@anm.gov.br\t4h 0m 0s\n",
+            encoding="utf-16",
+        )
+
+        janela = MainWindow(raiz_dados=raiz)
+        janela.resize(1180, 780)
+        janela._ao_definir_servidores_global([str(arq_serv)])
+        janela._ao_definir_modelo_global([str(arq_mod)])
+        id_curso = janela.acao_novo_curso("Curso Mensagem na Aba 5")
+        janela.tab_arquivos._ao_importar_convidados([str(arq_conv)])
+        janela.tab_arquivos._ao_importar_presencas([str(arq_pres)])
+        with patch.object(QMessageBox, "warning", side_effect=lambda _p, t, m: self.fail(f"WARN: {t}: {m}")), \
+             patch.object(QMessageBox, "critical", side_effect=lambda _p, t, m: self.fail(f"CRIT: {t}: {m}")):
+            janela.tab_relatorio.acao_gerar_relatorio()
+            self._aguardar_worker(janela)
+
+        pasta_pdf = obter_pasta_saida_curso(janela.curso_atual_pasta) / "certificados_pdf"
+        pasta_pdf.mkdir(parents=True, exist_ok=True)
+        pdf_alice = pasta_pdf / "CERT_ALICE_SILVA.pdf"
+        wr = PdfWriter()
+        wr.add_blank_page(width=200, height=140)
+        with open(pdf_alice, "wb") as f:
+            wr.write(f)
+        janela.tab_emails.atualizar_dados()
+
+        janela.tabs.setCurrentIndex(4)
+        janela.show()
+        QApplication.processEvents()
+
+        self.assertEqual(janela.tabs.tabText(1), "2. Dados e Critérios")
+        self.assertEqual(janela.tab_arquivos.btn_avancar.text(), "Avançar para Dados e Critérios →")
+        self.assertLess(janela.tab_emails.card_email.y(), janela.tab_emails.card_teste.y())
+        self.assertLess(janela.tab_emails.card_teste.y(), janela.tab_emails.card_envio.y())
+
+        # Corpo vazio bloqueia envio e conferência
+        janela.tab_emails.txt_corpo_email.setPlainText("")
+        self.assertFalse(janela.tab_emails.btn_salvar_email.isEnabled())
+        self.assertFalse(janela.tab_emails.btn_teste_outlook.isEnabled())
+        self.assertFalse(janela.tab_emails.btn_enviar_todos.isEnabled())
+        self.assertTrue(janela.tab_emails.lbl_validacao_email.isVisibleTo(janela.tab_emails))
+
+        # Edição direta na Aba 5 persiste automaticamente ao abrir rascunho de teste no Outlook
+        janela.tab_emails.txt_assunto_email.setText("Certificado ANM - {CURSO}")
+        janela.tab_emails.txt_corpo_email.setPlainText("Prezado(a) {nome}, segue seu certificado do {CURSO}.")
+        self.assertTrue(janela.tab_emails.btn_salvar_email.isEnabled())
+        self.assertTrue(janela.tab_emails.btn_teste_outlook.isEnabled())
+        self.assertTrue(janela.tab_emails.btn_enviar_todos.isEnabled())
+
+        fake_outlook = MagicMock()
+        fake_mail = MagicMock()
+        fake_outlook.CreateItem.return_value = fake_mail
+        with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook):
+            janela.tab_emails.acao_teste_outlook()
+            self._aguardar_worker(janela)
+
+        self.assertEqual(fake_mail.Subject, "Certificado ANM - Curso Mensagem na Aba 5")
+        self.assertEqual(fake_mail.Body, "Prezado(a) ALICE SILVA, segue seu certificado do Curso Mensagem na Aba 5.")
+        _, cfg_salva = obter_curso(id_curso, raiz=raiz)
+        self.assertEqual(cfg_salva.assunto_email, "Certificado ANM - {CURSO}")
+        self.assertEqual(cfg_salva.corpo_email, "Prezado(a) {nome}, segue seu certificado do {CURSO}.")
+
+        # Alteração na Aba 5 também salva automaticamente ao trocar de aba
+        janela.tab_emails.txt_assunto_email.setText("Assunto Atualizado - {CURSO}")
+        janela.tabs.setCurrentIndex(0)
+        _, cfg_troca = obter_curso(id_curso, raiz=raiz)
+        self.assertEqual(cfg_troca.assunto_email, "Assunto Atualizado - {CURSO}")
         janela.close()
 
 

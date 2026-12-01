@@ -327,12 +327,13 @@ class MainWindow(QMainWindow):
         self.tab_certificados.solicitar_diagnostico_ambiente.connect(self.abrir_diagnostico_ambiente)
 
         self.tab_emails = TabEmailsWidget(self._executar_worker)
+        self.tab_emails.curso_atualizado.connect(self._ao_curso_modificado_na_aba)
         self.tab_emails.log_solicitado.connect(self.log_panel.registrar_log)
         self.tab_emails.solicitar_teste_ambiente.connect(self._executar_diagnostico_solicitado)
         self.tab_emails.solicitar_diagnostico_ambiente.connect(self.abrir_diagnostico_ambiente)
 
         self.tabs.addTab(self.tab_arquivos, "1. Arquivos e Horários")
-        self.tabs.addTab(self.tab_config, "2. Dados e E-mail")
+        self.tabs.addTab(self.tab_config, "2. Dados e Critérios")
         self.tabs.addTab(self.tab_relatorio, "3. Relatório e Justificativas")
         self.tabs.addTab(self.tab_certificados, "4. Certificados")
         self.tabs.addTab(self.tab_emails, "5. Envio de E-mails")
@@ -465,8 +466,13 @@ class MainWindow(QMainWindow):
             return True
         return self.tab_config.salvar_configuracoes(exibir_alerta_erro=exibir_alerta_erro)
 
+    def _salvar_tab_emails_se_pendente(self, exibir_alerta_erro: bool = False) -> bool:
+        if self.curso_atual_pasta is None or not self.tab_emails.tem_alteracoes_nao_salvas():
+            return True
+        return self.tab_emails.salvar_mensagem_email(exibir_alerta_erro=exibir_alerta_erro)
+
     def _ao_trocar_aba(self, novo_idx: int) -> None:
-        """Garante salvamento automático de alterações pendentes na Aba 2 antes de gerar saídas."""
+        """Garante salvamento automático de alterações pendentes nas abas editáveis antes de trocar."""
         anterior = self._aba_anterior_idx
         if anterior == 1 and novo_idx != 1:
             exigir_valido = novo_idx >= 2
@@ -477,6 +483,8 @@ class MainWindow(QMainWindow):
                     self.tabs.blockSignals(False)
                     self._aba_anterior_idx = 1
                     return
+        elif anterior == 4 and novo_idx != 4:
+            self._salvar_tab_emails_se_pendente(exibir_alerta_erro=False)
         self._aba_anterior_idx = novo_idx
         if novo_idx in (3, 4):
             self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
@@ -484,6 +492,7 @@ class MainWindow(QMainWindow):
     def _carregar_curso_na_tela(self, id_curso: str) -> None:
         if self.curso_atual_id and self.curso_atual_id != id_curso:
             self._salvar_tab_config_se_pendente(exibir_alerta_erro=False)
+            self._salvar_tab_emails_se_pendente(exibir_alerta_erro=False)
         try:
             pasta, cfg = obter_curso(id_curso, raiz=self.raiz_dados)
         except Exception as exc:
@@ -516,9 +525,15 @@ class MainWindow(QMainWindow):
         if self.curso_atual_pasta is None:
             return
         sender = self.sender()
+        preservado = False
         if sender is not self.tab_config and self.tab_config._pasta_curso == self.curso_atual_pasta:
             if self.tab_config.preservar_campos_nao_csv_em(cfg_atualizado):
-                salvar_curso(self.curso_atual_pasta, cfg_atualizado)
+                preservado = True
+        if sender is not self.tab_emails and self.tab_emails._pasta_curso == self.curso_atual_pasta:
+            if self.tab_emails.preservar_campos_email_em(cfg_atualizado):
+                preservado = True
+        if preservado:
+            salvar_curso(self.curso_atual_pasta, cfg_atualizado)
         self.curso_atual_cfg = cfg_atualizado
         self._atualizar_cabecalho_curso()
         if sender is not self.tab_arquivos:
@@ -930,4 +945,5 @@ class MainWindow(QMainWindow):
             self._worker_ativo.solicitar_cancelamento()
             self._worker_ativo.wait(3000)
         self._salvar_tab_config_se_pendente(exibir_alerta_erro=False)
+        self._salvar_tab_emails_se_pendente(exibir_alerta_erro=False)
         super().closeEvent(event)
