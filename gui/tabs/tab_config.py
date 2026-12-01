@@ -176,16 +176,19 @@ class TabConfigWidget(QWidget):
         self.spin_pct_carga.setRange(0, 100)
         self.spin_pct_carga.setSuffix("%")
         self.spin_pct_carga.setMinimumWidth(100)
+        self.spin_pct_carga.setToolTip("Percentual mínimo da carga horária total que o participante deve somar.")
 
         self.spin_pct_encontros = SpinBoxSemScroll()
         self.spin_pct_encontros.setRange(0, 100)
         self.spin_pct_encontros.setSuffix("%")
         self.spin_pct_encontros.setMinimumWidth(100)
+        self.spin_pct_encontros.setToolTip("Percentual mínimo de encontros com presença validada.")
 
         self.spin_tempo_min = SpinBoxSemScroll()
         self.spin_tempo_min.setRange(0, 600)
         self.spin_tempo_min.setSuffix(" min")
         self.spin_tempo_min.setMinimumWidth(115)
+        self.spin_tempo_min.setToolTip("Tempo mínimo na reunião para contabilizar presença naquele encontro.")
 
         criterios_row.addWidget(QLabel("Carga mínima:"))
         criterios_row.addWidget(self.spin_pct_carga)
@@ -197,6 +200,18 @@ class TabConfigWidget(QWidget):
         criterios_row.addWidget(self.spin_tempo_min)
         criterios_row.addStretch(1)
         crit_v.addLayout(criterios_row)
+
+        self.lbl_explicacao_criterios = QLabel(
+            "<b>• Carga mínima:</b> percentual mínimo da carga horária total que o participante deve somar ao longo do curso.<br>"
+            "<b>• Frequência mínima:</b> percentual mínimo de encontros em que o participante precisa ter presença validada (arredondado para cima).<br>"
+            "<b>• Permanência mínima/encontro:</b> tempo mínimo dentro da reunião para que o comparecimento conte como presença naquele encontro."
+        )
+        self.lbl_explicacao_criterios.setTextFormat(Qt.TextFormat.RichText)
+        self.lbl_explicacao_criterios.setProperty("class", "MutedText")
+        self.lbl_explicacao_criterios.setStyleSheet("color: #475569; font-size: 8.5pt;")
+        self.lbl_explicacao_criterios.setWordWrap(True)
+        crit_v.addWidget(self.lbl_explicacao_criterios)
+
         layout.addWidget(self.card_criterios)
 
         # Card 3: E-mails Ignorados na Apuração

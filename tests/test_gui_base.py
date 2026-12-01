@@ -1447,6 +1447,12 @@ class TestGuiBase(unittest.TestCase):
         # 1. Critérios de Aprovação e E-mails Ignorados ficam em cards distintos na mesma aba
         self.assertIsNot(tab.card_criterios, tab.card_ignorados)
         self.assertIs(tab.spin_pct_carga.parentWidget(), tab.card_criterios)
+        self.assertIs(tab.lbl_explicacao_criterios.parentWidget(), tab.card_criterios)
+        self.assertTrue(tab.lbl_explicacao_criterios.isVisibleTo(tab.card_criterios))
+        txt_exp = tab.lbl_explicacao_criterios.text()
+        self.assertIn("Carga mínima", txt_exp)
+        self.assertIn("Frequência mínima", txt_exp)
+        self.assertIn("Permanência mínima/encontro", txt_exp)
         self.assertIs(tab.txt_ignorar_emails.parentWidget(), tab.card_ignorados)
         self.assertLess(tab.card_gerais.y(), tab.card_criterios.y())
         self.assertLess(tab.card_criterios.y(), tab.card_ignorados.y())
