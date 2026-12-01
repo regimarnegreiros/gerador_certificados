@@ -107,6 +107,24 @@ class TestGuiBase(unittest.TestCase):
 
         painel.finalizar_tarefa("Concluído", erro=False)
         self.assertEqual(painel.progress_bar.value(), 100)
+        self.assertTrue(painel.progress_bar.isHidden())
+        self.assertFalse(painel.lbl_conclusao.isHidden())
+        self.assertEqual(painel.lbl_conclusao.property("nivel"), "OK")
+        self.assertIn("Concluído", painel.lbl_conclusao.text())
+
+        painel.finalizar_tarefa("Operação cancelada", erro=False, cancelado=True)
+        self.assertTrue(painel.progress_bar.isHidden())
+        self.assertEqual(painel.lbl_conclusao.property("nivel"), "AVISO")
+        self.assertIn("Cancelado", painel.lbl_conclusao.text())
+
+        painel.finalizar_tarefa("Falha", erro=True)
+        self.assertTrue(painel.progress_bar.isHidden())
+        self.assertEqual(painel.lbl_conclusao.property("nivel"), "ERRO")
+        self.assertIn("Falha", painel.lbl_conclusao.text())
+
+        painel.limpar_logs()
+        self.assertTrue(painel.lbl_conclusao.isHidden())
+        self.assertTrue(painel.progress_bar.isHidden())
 
     def test_worker_com_callbacks_e_cancelamento(self):
         logs = []

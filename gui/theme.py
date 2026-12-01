@@ -654,23 +654,23 @@ QFrame#DiagItemCard[nivel="ERRO"] {{
     border-left: 4px solid {COR_ERRO};
 }}
 
-QLabel#DiagBadge {{
+QLabel#DiagBadge, QLabel#TaskStatusBadge {{
     border-radius: 10px;
     padding: 2px 10px;
     font-weight: 700;
     font-size: 8pt;
 }}
-QLabel#DiagBadge[nivel="OK"] {{
+QLabel#DiagBadge[nivel="OK"], QLabel#TaskStatusBadge[nivel="OK"] {{
     background-color: {COR_SUCESSO_FUNDO};
     color: {COR_SUCESSO};
     border: 1px solid #9AE6B4;
 }}
-QLabel#DiagBadge[nivel="AVISO"] {{
+QLabel#DiagBadge[nivel="AVISO"], QLabel#TaskStatusBadge[nivel="AVISO"] {{
     background-color: {COR_AVISO_FUNDO};
     color: {COR_AVISO};
     border: 1px solid #F6AD55;
 }}
-QLabel#DiagBadge[nivel="ERRO"] {{
+QLabel#DiagBadge[nivel="ERRO"], QLabel#TaskStatusBadge[nivel="ERRO"] {{
     background-color: {COR_ERRO_FUNDO};
     color: {COR_ERRO};
     border: 1px solid #FC8181;

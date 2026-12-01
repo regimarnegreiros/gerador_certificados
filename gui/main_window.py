@@ -777,8 +777,9 @@ class MainWindow(QMainWindow):
                         ao_concluir(estado["resultado"])
                     except Exception as exc:
                         self.log_panel.registrar_log("erro", f"Erro ao atualizar interface: {exc}")
-                msg_fim = "Operação cancelada pelo usuário." if worker.cancel_event.is_set() else titulo_fim
-                self.log_panel.finalizar_tarefa(msg_fim, erro=False)
+                cancelado = worker.cancel_event.is_set()
+                msg_fim = "Operação cancelada pelo usuário." if cancelado else titulo_fim
+                self.log_panel.finalizar_tarefa(msg_fim, erro=False, cancelado=cancelado)
 
             worker.deleteLater()
 
