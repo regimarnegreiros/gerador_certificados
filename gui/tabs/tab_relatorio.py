@@ -15,11 +15,13 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -144,36 +146,45 @@ class TabRelatorioWidget(QWidget):
         # Card 1: Ações de geração e resumo
         card_top = QFrame()
         card_top.setProperty("class", "Card")
-        top_v = QVBoxLayout(card_top)
-        top_v.setContentsMargins(14, 12, 14, 12)
-        top_v.setSpacing(8)
+        grid_top = QGridLayout(card_top)
+        grid_top.setContentsMargins(14, 12, 14, 12)
+        grid_top.setHorizontalSpacing(14)
+        grid_top.setVerticalSpacing(8)
 
-        linha_acoes = QHBoxLayout()
         lbl_t = QLabel("Apuração de Presenças e Planilha Excel")
         lbl_t.setProperty("class", "SectionHeader")
 
-        self.btn_abrir_excel = QPushButton("Abrir no Excel")
-        self.btn_abrir_excel.clicked.connect(self._ao_abrir_excel)
-        self.btn_salvar_copia = QPushButton("Salvar Cópia em...")
-        self.btn_salvar_copia.clicked.connect(self._ao_salvar_copia)
-
-        linha_acoes.addWidget(lbl_t, 1)
-        linha_acoes.addWidget(self.btn_abrir_excel)
-        linha_acoes.addWidget(self.btn_salvar_copia)
-        top_v.addLayout(linha_acoes)
-
-        linha_res = QHBoxLayout()
         self.lbl_resumo = QLabel("Nenhum relatório gerado ainda para este curso.")
         self.lbl_resumo.setProperty("class", "MutedText")
         self.lbl_resumo.setWordWrap(True)
 
+        self.btn_abrir_excel = QPushButton("Abrir no Excel")
+        self.btn_abrir_excel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_abrir_excel.clicked.connect(self._ao_abrir_excel)
+
+        self.btn_salvar_copia = QPushButton("Salvar Cópia em...")
+        self.btn_salvar_copia.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.btn_salvar_copia.clicked.connect(self._ao_salvar_copia)
+
         self.btn_gerar = QPushButton("Validar e Gerar Relatório de Presenças")
         self.btn_gerar.setObjectName("PrimaryButton")
+        self.btn_gerar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.btn_gerar.clicked.connect(self.acao_gerar_relatorio)
 
-        linha_res.addWidget(self.lbl_resumo, 1)
-        linha_res.addWidget(self.btn_gerar)
-        top_v.addLayout(linha_res)
+        grid_btns = QGridLayout()
+        grid_btns.setContentsMargins(0, 0, 0, 0)
+        grid_btns.setHorizontalSpacing(8)
+        grid_btns.setVerticalSpacing(8)
+        grid_btns.addWidget(self.btn_abrir_excel, 0, 0)
+        grid_btns.addWidget(self.btn_salvar_copia, 0, 1)
+        grid_btns.addWidget(self.btn_gerar, 1, 0, 1, 2)
+        grid_btns.setColumnStretch(0, 1)
+        grid_btns.setColumnStretch(1, 1)
+
+        grid_top.addWidget(lbl_t, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+        grid_top.addWidget(self.lbl_resumo, 1, 0, Qt.AlignmentFlag.AlignVCenter)
+        grid_top.addLayout(grid_btns, 0, 1, 2, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        grid_top.setColumnStretch(0, 1)
         layout.addWidget(card_top)
 
         # Card 2: Matriz Interativa e Justificativas

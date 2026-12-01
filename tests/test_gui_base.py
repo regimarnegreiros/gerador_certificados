@@ -669,6 +669,15 @@ class TestGuiBase(unittest.TestCase):
         self.assertGreaterEqual(tbl.columnWidth(0), 250)
         self.assertGreaterEqual(tbl.columnWidth(2), 175)
 
+        from gui.tabs.tab_relatorio import TabRelatorioWidget
+        tab_rel = TabRelatorioWidget(lambda *_a, **_k: None, self.temp_dir)
+        tab_rel.resize(900, 420)
+        tab_rel.show()
+        QApplication.processEvents()
+        self.assertEqual(tab_rel.btn_gerar.geometry().left(), tab_rel.btn_abrir_excel.geometry().left())
+        self.assertEqual(tab_rel.btn_gerar.geometry().right(), tab_rel.btn_salvar_copia.geometry().right())
+        tab_rel.close()
+
     def test_melhorias_horarios_flexiveis_calendario_validacao_e_corpo_expansivel(self):
         from datetime import time as dt_time
         from PySide6.QtCore import QDate
