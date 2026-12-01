@@ -5,9 +5,11 @@ e a área central com o fluxo em 5 abas.
 """
 
 from pathlib import Path
+import threading
 from typing import Any, Dict, List, Optional, Union
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+import shiboken6
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -46,15 +48,30 @@ from gui.tabs.tab_relatorio import TabRelatorioWidget
 from gui.widgets.drop_zone import DropZoneWidget
 from gui.widgets.log_panel import LogPanelWidget
 from gui.workers import BaseTaskWorker
-from core.diagnostico import RelatorioDiagnosticoAmbiente, verificar_ambiente_completo
+from core.diagnostico import (
+    RelatorioDiagnosticoAmbiente,
+    verificar_ambiente_completo,
+    verificar_recursos_sistema,
+)
 from gui.theme import repolish_widget
 from gui.widgets.diagnostico_dialog import DialogDiagnosticoAmbiente
+
+
+class _DiagnosticoComBridge(QObject):
+    """Ponte thread-safe para entregar o resultado da checagem COM silenciosa à thread da GUI."""
+
+    concluido = Signal(object)
 
 
 class MainWindow(QMainWindow):
     """Janela principal do aplicativo desktop ANM DIVCAM/SGP."""
 
-    def __init__(self, raiz_dados: Optional[Union[str, Path]] = None, parent=None):
+    def __init__(
+        self,
+        raiz_dados: Optional[Union[str, Path]] = None,
+        auto_verificar_com: bool = False,
+        parent=None,
+    ):
         super().__init__(parent)
         self.raiz_dados = garantir_estrutura_raiz(raiz_dados)
         self.curso_atual_id: Optional[str] = None
@@ -63,6 +80,8 @@ class MainWindow(QMainWindow):
         self._cursos_cache: List[Dict[str, Any]] = []
         self._worker_ativo: Optional[BaseTaskWorker] = None
         self._aba_anterior_idx: int = 0
+        self._auto_verificar_com = bool(auto_verificar_com)
+        self._diag_stop_event = threading.Event()
 
         self.setWindowTitle("Gerador de Certificados — ANM (DIVCAM / SGP)")
         self.resize(1220, 780)
@@ -70,6 +89,8 @@ class MainWindow(QMainWindow):
 
         self.relatorio_ambiente: Optional[RelatorioDiagnosticoAmbiente] = None
         self._worker_diagnostico: Optional[BaseTaskWorker] = None
+        self._diag_bridge = _DiagnosticoComBridge(self)
+        self._diag_bridge.concluido.connect(self._ao_diagnostico_silencioso_concluido)
 
         self._construir_ui()
         self._atualizar_recursos_globais()
@@ -77,9 +98,7 @@ class MainWindow(QMainWindow):
 
         self._timer_diagnostico = QTimer(self)
         self._timer_diagnostico.setSingleShot(True)
-        self._timer_diagnostico.timeout.connect(
-            lambda: self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
-        )
+        self._timer_diagnostico.timeout.connect(self._iniciar_diagnostico_inicial)
         self._timer_diagnostico.start(250)
 
     # ------------------------------------------------------------------
@@ -555,6 +574,57 @@ class MainWindow(QMainWindow):
         if hasattr(self, "tab_emails") and hasattr(self.tab_emails, "atualizar_diagnostico"):
             self.tab_emails.atualizar_diagnostico(relatorio)
 
+    def _iniciar_diagnostico_inicial(self) -> None:
+        """Executa checagem leve na abertura e, se habilitado, valida COM em thread silenciosa."""
+        self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
+        if self._auto_verificar_com:
+            self._iniciar_diagnostico_com_silencioso()
+
+    def _iniciar_diagnostico_com_silencioso(self) -> None:
+        """Valida PowerPoint e Outlook/conta em segundo plano sem travar abertura ou saída."""
+        raiz = self.raiz_dados
+        pasta = self.curso_atual_pasta
+        stop_ev = self._diag_stop_event
+        bridge = self._diag_bridge
+
+        def _tarefa_bg() -> None:
+            pythoncom_mod = None
+            com_init = False
+            try:
+                import pythoncom
+
+                pythoncom_mod = pythoncom
+                pythoncom_mod.CoInitialize()
+                com_init = True
+            except Exception:
+                pass
+
+            try:
+                if stop_ev.is_set():
+                    return
+                rel = verificar_ambiente_completo(
+                    raiz_dados=raiz,
+                    pasta_curso=pasta,
+                    testar_com=True,
+                )
+                if not stop_ev.is_set() and shiboken6.isValid(bridge):
+                    bridge.concluido.emit(rel)
+            except Exception:
+                pass
+            finally:
+                if com_init and pythoncom_mod is not None:
+                    try:
+                        pythoncom_mod.CoUninitialize()
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_tarefa_bg, daemon=True, name="diag-ambiente-com").start()
+
+    def _ao_diagnostico_silencioso_concluido(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
+        if self._diag_stop_event.is_set() or not shiboken6.isValid(self):
+            return
+        self._aplicar_relatorio_ambiente(relatorio)
+
     def _executar_diagnostico_solicitado(self, testar_com: bool = True) -> None:
         """Executa reverificação leve imediata (arquivos) ou teste completo COM conforme contexto."""
         usar_com = bool(testar_com)
@@ -567,11 +637,30 @@ class MainWindow(QMainWindow):
     ) -> Optional[RelatorioDiagnosticoAmbiente]:
         """Executa diagnóstico leve ou completo (COM) e atualiza a interface."""
         if not assincrono:
-            relatorio = verificar_ambiente_completo(
-                raiz_dados=self.raiz_dados,
-                pasta_curso=self.curso_atual_pasta,
-                testar_com=testar_com,
-            )
+            if (
+                not testar_com
+                and self.relatorio_ambiente is not None
+                and self.relatorio_ambiente.modo_completo
+            ):
+                rec_atual = verificar_recursos_sistema(
+                    raiz_dados=self.raiz_dados,
+                    pasta_curso=self.curso_atual_pasta,
+                )
+                itens_atualizados = [
+                    (rec_atual if it.chave == "recursos" else it)
+                    for it in self.relatorio_ambiente.itens
+                ]
+                relatorio = RelatorioDiagnosticoAmbiente(
+                    itens=itens_atualizados,
+                    executado_em=self.relatorio_ambiente.executado_em,
+                    modo_completo=True,
+                )
+            else:
+                relatorio = verificar_ambiente_completo(
+                    raiz_dados=self.raiz_dados,
+                    pasta_curso=self.curso_atual_pasta,
+                    testar_com=testar_com,
+                )
             self._aplicar_relatorio_ambiente(relatorio)
             return relatorio
 
@@ -821,6 +910,7 @@ class MainWindow(QMainWindow):
             return False
 
     def closeEvent(self, event) -> None:
+        self._diag_stop_event.set()
         if hasattr(self, "_timer_diagnostico") and self._timer_diagnostico.isActive():
             self._timer_diagnostico.stop()
         if self._worker_diagnostico is not None and self._worker_diagnostico.isRunning():

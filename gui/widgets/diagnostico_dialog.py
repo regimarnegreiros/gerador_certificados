@@ -218,7 +218,7 @@ class BannerDiagnosticoWidget(QFrame):
             self.nivel_atual = "OK"
             self.setProperty("nivel", "OK")
             self._layout.setContentsMargins(12, 6, 12, 6)
-            self.lbl_titulo.setText("Verificação de requisitos feita automaticamente ao executar.")
+            self.lbl_titulo.setText("Verificação automática em andamento...")
             self.lbl_titulo.setStyleSheet(
                 f"font-weight: 500; font-size: 9pt; color: {COR_TEXTO_SUAVE}; border: none; background: transparent;"
             )

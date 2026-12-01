@@ -2250,17 +2250,17 @@ class TestGeradorCertificados(unittest.TestCase):
         import core.diagnostico as diag_mod
         import core.emails as email_mod
 
-        # 1a. Checagem passiva (para_envio=False, testar_com=False) com Outlook instalado e fechado -> OK silencioso sem obrigar abrir Outlook
+        # 1a. Checagem leve com Outlook instalado e fechado -> OK discreto sem obrigar abrir Outlook
         for uso_novo in (False, True):
             with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=uso_novo), \
                  patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"} if uso_novo else set()), \
                  patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
                  patch.object(diag_mod, "_progid_registrado", return_value=True), \
                  patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=[]):
-                app_pass, conta_pass = diag_mod.verificar_outlook_classic(testar_com=False, para_envio=False)
+                app_pass, conta_pass = diag_mod.verificar_outlook_classic(testar_com=False)
             self.assertEqual(app_pass.nivel, "OK")
             self.assertEqual(conta_pass.nivel, "OK")
-            self.assertIn("enviar", conta_pass.resumo.lower())
+            self.assertIn("conexão automática", conta_pass.resumo.lower())
 
         # 1b. Quando testar_com=True tenta conectar automaticamente via COM e Novo Outlook falha -> ERRO com 1a e 2a opcao
         with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
@@ -2292,6 +2292,7 @@ class TestGeradorCertificados(unittest.TestCase):
 
         # 2. Se testar_com=True conectar automaticamente via Dispatch mesmo com Outlook fechado (e Novo Outlook no registro), valida conta online -> OK!
         fake_outlook_ok = MagicMock()
+        fake_outlook_ok.Explorers.Count = 0
         ns_ok = fake_outlook_ok.GetNamespace.return_value
         ns_ok.Accounts.Count = 1
         acc_ok = MagicMock()
@@ -2310,6 +2311,7 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertEqual(app_auto.nivel, "OK")
         self.assertEqual(conta_auto.nivel, "OK")
         self.assertIn("auto@anm.gov.br", conta_auto.resumo)
+        fake_outlook_ok.Quit.assert_called_once()
 
         # 3. Outlook Clássico ativo (COM) sem conta logada (Accounts.Count == 0)
         fake_outlook_vazio = MagicMock()

@@ -511,10 +511,7 @@ class TestGuiBase(unittest.TestCase):
 
             fake_outlook.CreateItem.side_effect = _criar_item
 
-            ok_out_app = diag_mod.StatusItemDiagnostico("outlook", "Microsoft Outlook Clássico", "OK", "Ativo.")
-            ok_out_conta = diag_mod.StatusItemDiagnostico("conta_outlook", "Conta / Login do Outlook", "OK", "Conectado.")
-            with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook), \
-                 patch("gui.tabs.tab_emails.verificar_outlook_classic", return_value=(ok_out_app, ok_out_conta)):
+            with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook):
                 janela.tab_emails.acao_teste_outlook()
                 self._aguardar_worker(janela)
                 self.assertEqual(len(fake_mail_itens), 1)
@@ -1141,7 +1138,8 @@ class TestGuiBase(unittest.TestCase):
                 self.assertIn("PowerPoint", mock_warn_ppt.call_args[0][2])
             self.assertIsNone(janela._worker_ativo)
 
-            # 3. Pre-flight bloqueia teste e envio em massa na Aba 5 com explicação em PT-BR
+            # 3. Falha na conexão automática do Outlook durante o worker exibe orientação legível em PT-BR
+            import core.emails as email_mod
             pasta_pdf = obter_pasta_saida_curso(janela.curso_atual_pasta) / "certificados_pdf"
             pasta_pdf.mkdir(parents=True, exist_ok=True)
             (pasta_pdf / "CERT_ALICE_SILVA.pdf").write_text("pdf")
@@ -1152,14 +1150,15 @@ class TestGuiBase(unittest.TestCase):
                 {"nome": "ALICE SILVA", "email": "alice@anm.gov.br"},
             )
 
-            with patch(
-                "gui.tabs.tab_emails.verificar_outlook_classic",
-                return_value=(relatorio_erro.obter("outlook"), relatorio_erro.obter("conta_outlook")),
-            ), patch.object(QMessageBox, "warning") as mock_warn_out:
+            with patch.object(
+                email_mod,
+                "conectar_outlook",
+                side_effect=RuntimeError("Não foi possível conectar automaticamente porque o 'Novo Outlook' está ativo."),
+            ), patch.object(QMessageBox, "critical") as mock_crit_out:
                 janela.tab_emails.acao_teste_outlook()
-                janela.tab_emails.acao_enviar_todos()
-                self.assertEqual(mock_warn_out.call_count, 2)
-                self.assertIn("Novo Outlook", mock_warn_out.call_args[0][2])
+                self._aguardar_worker(janela)
+                mock_crit_out.assert_called_once()
+                self.assertIn("Novo Outlook", mock_crit_out.call_args[0][2])
             self.assertIsNone(janela._worker_ativo)
 
             # 4. Modal de Diagnóstico: renderiza cards, executa teste COM OK e sincroniza toda a janela
@@ -1191,8 +1190,7 @@ class TestGuiBase(unittest.TestCase):
             self.assertEqual(janela.tab_certificados.banner_diagnostico.nivel_atual, "OK")
             self.assertTrue(janela.tab_certificados.banner_diagnostico.isHidden())
             self.assertEqual(janela.tab_emails.banner_diagnostico.nivel_atual, "OK")
-            self.assertFalse(janela.tab_emails.banner_diagnostico.isHidden())
-            self.assertEqual(janela.tab_emails.banner_diagnostico.btn_testar.text(), "Testar Conexão Outlook")
+            self.assertTrue(janela.tab_emails.banner_diagnostico.isHidden())
 
             # 5. Semântica consistente quando apenas uma planilha Excel está aberta
             relatorio_excel_aberto = diag_mod.RelatorioDiagnosticoAmbiente(
@@ -1224,6 +1222,33 @@ class TestGuiBase(unittest.TestCase):
             dlg.close()
 
         janela.close()
+
+        # 6. Abertura interativa (auto_verificar_com=True) executa checagem COM automática silenciosa sem travar UI
+        def _fake_check(raiz_dados=None, pasta_curso=None, testar_com=False):
+            return relatorio_ok if testar_com else relatorio_excel_aberto
+
+        with patch("gui.main_window.verificar_ambiente_completo", side_effect=_fake_check):
+            janela_auto = MainWindow(raiz_dados=raiz, auto_verificar_com=True)
+            prazo_auto = time.monotonic() + 3.0
+            while (
+                (janela_auto.relatorio_ambiente is None or not janela_auto.relatorio_ambiente.modo_completo)
+                and time.monotonic() < prazo_auto
+            ):
+                QApplication.processEvents()
+                time.sleep(0.02)
+            QApplication.processEvents()
+
+            self.assertIsNotNone(janela_auto.relatorio_ambiente)
+            self.assertTrue(janela_auto.relatorio_ambiente.modo_completo)
+            self.assertEqual(janela_auto.btn_status_ambiente.text(), "Ambiente: OK")
+            self.assertIn("servidor@anm.gov.br", janela_auto.relatorio_ambiente.obter("conta_outlook").resumo)
+
+            # Trocar de aba preserva o resultado COM já validado e só atualiza recursos locais
+            with patch("gui.main_window.verificar_recursos_sistema", return_value=relatorio_ok.obter("recursos")):
+                janela_auto.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
+            self.assertTrue(janela_auto.relatorio_ambiente.modo_completo)
+            self.assertIn("servidor@anm.gov.br", janela_auto.relatorio_ambiente.obter("conta_outlook").resumo)
+            janela_auto.close()
 
 
 if __name__ == "__main__":

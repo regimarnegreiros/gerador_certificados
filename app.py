@@ -135,7 +135,7 @@ def main(argv=None) -> int:
     if icone_path.exists():
         app.setWindowIcon(QIcon(str(icone_path)))
 
-    janela = MainWindow(raiz_dados=args.raiz_dados)
+    janela = MainWindow(raiz_dados=args.raiz_dados, auto_verificar_com=not args.smoke_test)
     janela.show()
 
     if args.smoke_test:
