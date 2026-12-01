@@ -1277,6 +1277,53 @@ class TestGuiBase(unittest.TestCase):
             self.assertIn("servidor@anm.gov.br", janela_auto.relatorio_ambiente.obter("conta_outlook").resumo)
             janela_auto.close()
 
+    def test_tab_arquivos_tabela_cresce_com_encontros_sem_scroll_interno(self):
+        raiz = self.temp_dir / "dados_aba1_auto_altura"
+        pasta_csvs = self.temp_dir / "csvs_encontros"
+        pasta_csvs.mkdir(parents=True, exist_ok=True)
+
+        caminhos = []
+        for idx in range(1, 11):
+            arq = pasta_csvs / f"encontro_{idx:02d}.csv"
+            arq.write_text(
+                "1. Resumo\n"
+                f"Hora de início\t9/{idx}/26, 8:00:00 AM\n"
+                f"Hora de término\t9/{idx}/26, 12:00:00 PM\n"
+                "Duração da reunião\t4h 0m 0s\n"
+                "Tempo médio de participação\t3h 40m 0s\n"
+                "2. Participantes\nNome\tEmail\tDuração da Reunião\n",
+                encoding="utf-16",
+            )
+            caminhos.append(arq)
+
+        janela = MainWindow(raiz_dados=raiz)
+        janela.resize(1160, 740)
+        janela.acao_novo_curso("Curso Tabela Expansível")
+        janela.show()
+        QApplication.processEvents()
+
+        tbl = janela.tab_arquivos.tabela_encontros
+        self.assertEqual(tbl.verticalScrollBarPolicy(), Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.assertFalse(tbl.verticalScrollBar().isVisible())
+
+        janela.tab_arquivos._ao_importar_presencas([str(caminhos[0])])
+        QApplication.processEvents()
+        self.assertEqual(tbl.rowCount(), 1)
+        alt_1 = tbl.height()
+
+        janela.tab_arquivos._ao_importar_presencas([str(c) for c in caminhos[1:]])
+        QApplication.processEvents()
+        self.assertEqual(tbl.rowCount(), 10)
+        alt_10 = tbl.height()
+
+        soma_linhas = sum(tbl.rowHeight(r) for r in range(10))
+        self.assertGreater(alt_10, alt_1 + 7 * 38)
+        self.assertGreaterEqual(tbl.viewport().height(), soma_linhas)
+        self.assertEqual(tbl.verticalScrollBar().maximum(), 0)
+        self.assertFalse(tbl.verticalScrollBar().isVisible())
+        self.assertTrue(janela.tab_arquivos.btn_avancar.isVisibleTo(janela.tab_arquivos))
+        janela.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QWidget,
 )
@@ -771,6 +772,55 @@ def ajustar_colunas_tabela(
             _aplicar_preenchimento_viewport()
         else:
             QTimer.singleShot(0, _aplicar_preenchimento_viewport)
+
+
+def ajustar_altura_tabela_por_linhas(
+    tabela: QTableWidget,
+    altura_linha: int = 38,
+    min_linhas_vazias: int = 2,
+) -> int:
+    """
+    Ajusta a altura fixa da QTableWidget conforme a quantidade de linhas para
+    exibir todos os registros sem barra de rolagem vertical interna.
+    """
+    if not shiboken6.isValid(tabela):
+        return 0
+
+    tabela.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    tabela.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    hdr = tabela.horizontalHeader()
+    alt_hdr = hdr.height() if hdr.isVisible() and hdr.height() > 0 else max(30, hdr.sizeHint().height())
+
+    qtd = tabela.rowCount()
+    if qtd > 0:
+        alt_linhas = sum(
+            tabela.rowHeight(r) if tabela.rowHeight(r) > 0 else altura_linha
+            for r in range(qtd)
+        )
+    else:
+        alt_linhas = max(1, min_linhas_vazias) * altura_linha
+
+    hsb = tabela.horizontalScrollBar()
+    larg_vp = tabela.viewport().width()
+    if hsb is not None and tabela.horizontalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff:
+        if larg_vp > 0 and tabela.columnCount() > 0:
+            total_cols = sum(tabela.columnWidth(c) for c in range(tabela.columnCount()))
+            precisa_hsb = total_cols > larg_vp
+        else:
+            precisa_hsb = hsb.isVisible()
+    else:
+        precisa_hsb = False
+    alt_hsb = hsb.sizeHint().height() if precisa_hsb else 0
+    moldura = tabela.frameWidth() * 2 + 2
+    alt_total = alt_hdr + alt_linhas + alt_hsb + moldura
+    if (
+        tabela.minimumHeight() != alt_total
+        or tabela.maximumHeight() != alt_total
+        or tabela.height() != alt_total
+    ):
+        tabela.setFixedHeight(alt_total)
+    return alt_total
 
 
 def repolish_widget(widget) -> None:

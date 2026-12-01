@@ -6,7 +6,7 @@ individual de Horário de Início e Horário de Fim por lista de presença.
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -15,11 +15,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+import shiboken6
 
 from core.app_paths import obter_pasta_entrada_curso
 from core.config import (
@@ -39,9 +42,33 @@ from core.cursos_repo import (
 )
 from core.presenca import segundos_em_formato_hh_mm_ss
 from core.validator import listar_arquivos_validos
-from gui.theme import ajustar_colunas_tabela, criar_botao_acao_tabela
+from gui.theme import (
+    ajustar_altura_tabela_por_linhas,
+    ajustar_colunas_tabela,
+    criar_botao_acao_tabela,
+)
 from gui.widgets.drop_zone import DropZoneWidget
 from gui.widgets.time_input import CampoHorarioWidget
+
+
+class _TabelaEncontrosAuto(QTableWidget):
+    """Tabela de encontros que repassa a rolagem vertical à aba quando cresce sem barra própria."""
+
+    redimensionada = Signal()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event is not None and event.oldSize().width() != event.size().width():
+            QTimer.singleShot(0, self.redimensionada.emit)
+
+    def wheelEvent(self, event) -> None:
+        if (
+            self.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            and abs(event.angleDelta().y()) >= abs(event.angleDelta().x())
+        ):
+            event.ignore()
+            return
+        super().wheelEvent(event)
 
 
 class TabArquivosWidget(QWidget):
@@ -59,8 +86,18 @@ class TabArquivosWidget(QWidget):
         self._construir_ui()
 
     def _construir_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+
+        conteudo = QWidget()
+        conteudo.setObjectName("ScrollAreaContent")
+        layout = QVBoxLayout(conteudo)
+        layout.setContentsMargins(2, 2, 8, 4)
         layout.setSpacing(10)
 
         # 1. Áreas de Arrastar e Soltar
@@ -152,7 +189,7 @@ class TabArquivosWidget(QWidget):
         lbl_dica_h.setWordWrap(True)
         enc_layout.addWidget(lbl_dica_h)
 
-        self.tabela_encontros = QTableWidget(0, 7)
+        self.tabela_encontros = _TabelaEncontrosAuto(0, 7)
         self.tabela_encontros.setHorizontalHeaderLabels([
             "Encontro",
             "Arquivo",
@@ -165,11 +202,18 @@ class TabArquivosWidget(QWidget):
         self.tabela_encontros.setAlternatingRowColors(True)
         self.tabela_encontros.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tabela_encontros.verticalHeader().setVisible(False)
-        self.tabela_encontros.setMinimumHeight(175)
+        self.tabela_encontros.verticalHeader().setDefaultSectionSize(38)
+        self.tabela_encontros.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tabela_encontros.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.tabela_encontros.redimensionada.connect(self._ajustar_altura_tabela_encontros)
         self.tabela_encontros.itemChanged.connect(self._ao_editar_celula_horario)
 
-        enc_layout.addWidget(self.tabela_encontros, 1)
-        layout.addWidget(card_encontros, 1)
+        enc_layout.addWidget(self.tabela_encontros)
+        layout.addWidget(card_encontros)
+        layout.addStretch(1)
+
+        self.scroll_area.setWidget(conteudo)
+        root.addWidget(self.scroll_area, 1)
 
         # Rodapé de navegação
         rodape = QHBoxLayout()
@@ -178,7 +222,34 @@ class TabArquivosWidget(QWidget):
         self.btn_avancar.setObjectName("PrimaryButton")
         self.btn_avancar.clicked.connect(self.avancar_solicitado.emit)
         rodape.addWidget(self.btn_avancar)
-        layout.addLayout(rodape)
+        root.addLayout(rodape)
+
+        self._ajustar_altura_tabela_encontros()
+
+    def _ajustar_altura_tabela_encontros(self) -> None:
+        if not shiboken6.isValid(self) or not hasattr(self, "tabela_encontros"):
+            return
+        tbl = self.tabela_encontros
+        if tbl.isVisible() and tbl.viewport().width() > 0 and tbl.columnCount() == 7:
+            larg_vp = tbl.viewport().width()
+            outras = sum(tbl.columnWidth(c) for c in range(7) if c != 1)
+            larg_arq = max(135, larg_vp - outras)
+            if tbl.columnWidth(1) != larg_arq:
+                tbl.setColumnWidth(1, larg_arq)
+        ajustar_altura_tabela_por_linhas(
+            tbl,
+            altura_linha=38,
+            min_linhas_vazias=2,
+        )
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._ajustar_altura_tabela_encontros()
+        QTimer.singleShot(0, self._ajustar_altura_tabela_encontros)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._ajustar_altura_tabela_encontros()
 
     def carregar_curso(self, pasta_curso: Path, cfg: CursoConfig) -> None:
         self._pasta_curso = pasta_curso
@@ -274,6 +345,8 @@ class TabArquivosWidget(QWidget):
             )
         finally:
             self._preenchendo_tabela = False
+            self._ajustar_altura_tabela_encontros()
+            QTimer.singleShot(0, self._ajustar_altura_tabela_encontros)
 
     def _ao_importar_convidados(self, caminhos: List[str]) -> None:
         if self._pasta_curso is None or not caminhos:
