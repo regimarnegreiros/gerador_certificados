@@ -9,7 +9,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import unicodedata
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -22,14 +22,22 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+import shiboken6
 
 from core.config import email_parece_valido, normalizar_lista_emails
-from gui.theme import ajustar_colunas_tabela, aplicar_estado_validacao_campo, criar_botao_acao_tabela
+from gui.theme import (
+    TabelaAutoExpansivel,
+    ajustar_altura_tabela_por_linhas,
+    ajustar_colunas_tabela,
+    aplicar_estado_validacao_campo,
+    criar_botao_acao_tabela,
+)
 
 
 _PERMITIDOS_EMAIL = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-@")
@@ -534,10 +542,13 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.lbl_vazio.setProperty("class", "MutedText")
         layout.addWidget(self.lbl_vazio)
 
-        self.tabela = QTableWidget(0, 3)
+        self.tabela = TabelaAutoExpansivel(0, 3)
         self.tabela.setHorizontalHeaderLabels(["Nome", "E-mail", "Ação"])
         self.tabela.horizontalHeader().setVisible(True)
         self.tabela.verticalHeader().setVisible(False)
+        self.tabela.verticalHeader().setDefaultSectionSize(38)
+        self.tabela.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tabela.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.tabela.setAlternatingRowColors(True)
         self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabela.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -545,6 +556,7 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.tabela.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.tabela.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         self.tabela.setColumnWidth(2, 96)
+        self.tabela.redimensionada.connect(self._ajustar_altura_tabela)
         self.tabela.setVisible(False)
         layout.addWidget(self.tabela)
 
@@ -739,11 +751,21 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.lbl_vazio.setVisible(qtd == 0)
         self.tabela.setVisible(qtd > 0)
         self.btn_limpar_todos.setVisible(qtd > 0)
+        self._ajustar_altura_tabela()
         if qtd > 0:
-            alt_hdr = max(30, self.tabela.horizontalHeader().sizeHint().height())
-            alt = min(198, alt_hdr + qtd * 38 + 6)
-            self.tabela.setMinimumHeight(alt)
-            self.tabela.setMaximumHeight(alt)
+            QTimer.singleShot(0, self._ajustar_altura_tabela)
+
+    def _ajustar_altura_tabela(self) -> None:
+        if not shiboken6.isValid(self) or not hasattr(self, "tabela"):
+            return
+        if self.tabela.rowCount() > 0:
+            ajustar_altura_tabela_por_linhas(self.tabela, altura_linha=38, min_linhas_vazias=1)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._ajustar_altura_tabela()
+        if self.tabela.rowCount() > 0:
+            QTimer.singleShot(0, self._ajustar_altura_tabela)
 
     # Compatibilidade com leituras/escritas em formato texto (ex.: testes ou integrações)
     def setPlainText(self, texto: str) -> None:

@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from typing import Dict, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -774,6 +774,27 @@ def ajustar_colunas_tabela(
             _aplicar_preenchimento_viewport()
         else:
             QTimer.singleShot(0, _aplicar_preenchimento_viewport)
+
+
+class TabelaAutoExpansivel(QTableWidget):
+    """QTableWidget que cresce por linhas, repassa rolagem vertical à aba e notifica mudança de largura."""
+
+    redimensionada = Signal()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event is not None and event.oldSize().width() != event.size().width():
+            QTimer.singleShot(0, self.redimensionada.emit)
+
+    def wheelEvent(self, event) -> None:
+        if (
+            event is not None
+            and self.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            and abs(event.angleDelta().y()) >= abs(event.angleDelta().x())
+        ):
+            event.ignore()
+            return
+        super().wheelEvent(event)
 
 
 def ajustar_altura_tabela_por_linhas(

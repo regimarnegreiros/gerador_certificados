@@ -1503,6 +1503,28 @@ class TestGuiBase(unittest.TestCase):
         duracao.stepUp()
         self.assertGreater(duracao.obter_segundos(), 3600)
 
+        # 3. Card E-mails Ignorados cresce conforme a quantidade de pessoas, sem scroll na tabela
+        ign_w = tab.txt_ignorar_emails
+        self.assertEqual(ign_w.tabela.verticalScrollBarPolicy(), Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        ign_w.definir_emails(["pessoa1@anm.gov.br"])
+        for _ in range(4):
+            QApplication.processEvents()
+        alt_card_1 = tab.card_ignorados.height()
+        alt_tbl_1 = ign_w.tabela.height()
+
+        ign_w.definir_emails([f"pessoa{i}@anm.gov.br" for i in range(1, 9)])
+        for _ in range(4):
+            QApplication.processEvents()
+        alt_card_8 = tab.card_ignorados.height()
+        alt_tbl_8 = ign_w.tabela.height()
+
+        soma_linhas_ign = sum(ign_w.tabela.rowHeight(r) for r in range(8))
+        self.assertGreater(alt_tbl_8, alt_tbl_1 + 5 * 38)
+        self.assertGreater(alt_card_8, alt_card_1 + 5 * 38)
+        self.assertGreaterEqual(ign_w.tabela.viewport().height(), soma_linhas_ign)
+        self.assertEqual(ign_w.tabela.verticalScrollBar().maximum(), 0)
+        self.assertFalse(ign_w.tabela.verticalScrollBar().isVisible())
+
         duracao.close()
         tab.close()
 

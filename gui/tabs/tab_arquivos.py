@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -43,32 +42,13 @@ from core.cursos_repo import (
 from core.presenca import segundos_em_formato_hh_mm_ss
 from core.validator import listar_arquivos_validos
 from gui.theme import (
+    TabelaAutoExpansivel,
     ajustar_altura_tabela_por_linhas,
     ajustar_colunas_tabela,
     criar_botao_acao_tabela,
 )
 from gui.widgets.drop_zone import DropZoneWidget
 from gui.widgets.time_input import CampoHorarioWidget
-
-
-class _TabelaEncontrosAuto(QTableWidget):
-    """Tabela de encontros que repassa a rolagem vertical à aba quando cresce sem barra própria."""
-
-    redimensionada = Signal()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        if event is not None and event.oldSize().width() != event.size().width():
-            QTimer.singleShot(0, self.redimensionada.emit)
-
-    def wheelEvent(self, event) -> None:
-        if (
-            self.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-            and abs(event.angleDelta().y()) >= abs(event.angleDelta().x())
-        ):
-            event.ignore()
-            return
-        super().wheelEvent(event)
 
 
 class TabArquivosWidget(QWidget):
@@ -189,7 +169,7 @@ class TabArquivosWidget(QWidget):
         lbl_dica_h.setWordWrap(True)
         enc_layout.addWidget(lbl_dica_h)
 
-        self.tabela_encontros = _TabelaEncontrosAuto(0, 7)
+        self.tabela_encontros = TabelaAutoExpansivel(0, 7)
         self.tabela_encontros.setHorizontalHeaderLabels([
             "Encontro",
             "Arquivo",
