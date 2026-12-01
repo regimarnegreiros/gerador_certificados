@@ -1432,6 +1432,80 @@ class TestGuiBase(unittest.TestCase):
         self.assertEqual(cfg_troca.assunto_email, "Assunto Atualizado - {CURSO}")
         janela.close()
 
+    def test_tab_config_separa_criterios_e_emails_ignorados_e_bloqueia_scroll_campos(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtTest import QTest
+        from gui.tabs.tab_config import TabConfigWidget
+        from gui.widgets.time_input import CampoDuracaoTimeEdit
+
+        tab = TabConfigWidget()
+        tab.resize(900, 720)
+        tab.show()
+        QApplication.processEvents()
+
+        # 1. Critérios de Aprovação e E-mails Ignorados ficam em cards distintos na mesma aba
+        self.assertIsNot(tab.card_criterios, tab.card_ignorados)
+        self.assertIs(tab.spin_pct_carga.parentWidget(), tab.card_criterios)
+        self.assertIs(tab.txt_ignorar_emails.parentWidget(), tab.card_ignorados)
+        self.assertLess(tab.card_gerais.y(), tab.card_criterios.y())
+        self.assertLess(tab.card_criterios.y(), tab.card_ignorados.y())
+
+        # 2. Roda do mouse NÃO altera nenhum campo numérico nem duração, mas setas/teclas continuam funcionando
+        tab.spin_carga_horaria.setValue(20.0)
+        tab.spin_custo_total.setValue(1000.0)
+        tab.spin_pct_carga.setValue(75)
+        tab.spin_pct_encontros.setValue(80)
+        tab.spin_tempo_min.setValue(30)
+
+        campos_numericos = [
+            (tab.spin_carga_horaria, 20.0, 21.0),
+            (tab.spin_custo_total, 1000.0, 1001.0),
+            (tab.spin_pct_carga, 75, 76),
+            (tab.spin_pct_encontros, 80, 81),
+            (tab.spin_tempo_min, 30, 31),
+        ]
+        for campo, val_ini, val_esperado_seta in campos_numericos:
+            campo.setFocus()
+            ev_wheel = QWheelEvent(
+                QPointF(10, 10),
+                QPointF(10, 10),
+                QPoint(0, 120),
+                QPoint(0, 120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(campo, ev_wheel)
+            self.assertFalse(ev_wheel.isAccepted())
+            self.assertEqual(campo.value(), val_ini)
+
+            QTest.keyClick(campo, Qt.Key.Key_Up)
+            self.assertEqual(campo.value(), val_esperado_seta)
+
+        duracao = CampoDuracaoTimeEdit(segundos_iniciais=3600)
+        duracao.show()
+        duracao.setFocus()
+        ev_wheel_dur = QWheelEvent(
+            QPointF(10, 10),
+            QPointF(10, 10),
+            QPoint(0, 120),
+            QPoint(0, 120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(duracao, ev_wheel_dur)
+        self.assertFalse(ev_wheel_dur.isAccepted())
+        self.assertEqual(duracao.obter_segundos(), 3600)
+        duracao.stepUp()
+        self.assertGreater(duracao.obter_segundos(), 3600)
+
+        duracao.close()
+        tab.close()
+
 
 if __name__ == "__main__":
     unittest.main()

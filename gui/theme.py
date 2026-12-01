@@ -13,10 +13,12 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QDoubleSpinBox,
     QHBoxLayout,
     QHeaderView,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QTableWidget,
     QWidget,
 )
@@ -821,6 +823,22 @@ def ajustar_altura_tabela_por_linhas(
     ):
         tabela.setFixedHeight(alt_total)
     return alt_total
+
+
+class SemScrollWheelMixin:
+    """Impede alteração de valores pela roda do mouse, mantendo digitação e setas."""
+
+    def wheelEvent(self, event) -> None:
+        if event is not None:
+            event.ignore()
+
+
+class SpinBoxSemScroll(SemScrollWheelMixin, QSpinBox):
+    """QSpinBox exclusivo para digitação ou clique/tecla nas setas (sem scroll)."""
+
+
+class DoubleSpinBoxSemScroll(SemScrollWheelMixin, QDoubleSpinBox):
+    """QDoubleSpinBox exclusivo para digitação ou clique/tecla nas setas (sem scroll)."""
 
 
 def repolish_widget(widget) -> None:

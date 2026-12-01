@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import corrigir_horario_automatico, parse_time
-from gui.theme import _resolver_pasta_assets_gui
+from gui.theme import SemScrollWheelMixin, _resolver_pasta_assets_gui
 from gui.widgets.masked_line_edit import CampoMascaradoBase
 
 
@@ -183,10 +183,10 @@ class CampoHorarioWidget(QWidget):
         self.line_edit.registrar_valor_valido(valor)
 
 
-class CampoDuracaoTimeEdit(QTimeEdit):
+class CampoDuracaoTimeEdit(SemScrollWheelMixin, QTimeEdit):
     """
     Seletor estruturado de duração (HH:MM:SS) para abono de faltas:
-    impede caracteres inválidos, garante tempo >= 00:00:01 e oferece setas ↑/↓.
+    impede caracteres inválidos, ignora scroll do mouse, garante tempo >= 00:00:01 e oferece setas ↑/↓.
     """
 
     def __init__(self, segundos_iniciais: int = 3600, parent=None):

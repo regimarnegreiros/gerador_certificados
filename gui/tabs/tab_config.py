@@ -8,7 +8,6 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -17,7 +16,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -37,7 +35,11 @@ from core.cursos_repo import (
     salvar_curso,
     sincronizar_encontros_e_autopreencher,
 )
-from gui.theme import aplicar_estado_validacao_campo
+from gui.theme import (
+    DoubleSpinBoxSemScroll,
+    SpinBoxSemScroll,
+    aplicar_estado_validacao_campo,
+)
 from gui.widgets.date_input import CampoDataWidget
 from gui.widgets.email_input import ListaEmailsIgnoradosWidget
 
@@ -62,22 +64,22 @@ class TabConfigWidget(QWidget):
         root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(8)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
 
         conteudo = QWidget()
         conteudo.setObjectName("ScrollAreaContent")
         layout = QVBoxLayout(conteudo)
-        layout.setContentsMargins(6, 6, 8, 6)
-        layout.setSpacing(12)
+        layout.setContentsMargins(6, 4, 8, 4)
+        layout.setSpacing(10)
 
         # Card 1: Dados Gerais e Emissão
-        card_gerais = QFrame()
-        card_gerais.setProperty("class", "Card")
-        gerais_v = QVBoxLayout(card_gerais)
-        gerais_v.setContentsMargins(14, 12, 14, 12)
-        gerais_v.setSpacing(8)
+        self.card_gerais = QFrame()
+        self.card_gerais.setProperty("class", "Card")
+        gerais_v = QVBoxLayout(self.card_gerais)
+        gerais_v.setContentsMargins(14, 10, 14, 10)
+        gerais_v.setSpacing(6)
 
         topo_g = QHBoxLayout()
         lbl_g = QLabel("Dados Gerais e Emissão do Certificado")
@@ -92,14 +94,14 @@ class TabConfigWidget(QWidget):
         form_g.setSpacing(8)
 
         self.txt_nome_curso = QLineEdit()
-        self.spin_carga_horaria = QDoubleSpinBox()
+        self.spin_carga_horaria = DoubleSpinBoxSemScroll()
         self.spin_carga_horaria.setRange(0.0, 2000.0)
         self.spin_carga_horaria.setDecimals(2)
         self.spin_carga_horaria.setSingleStep(1.0)
         self.spin_carga_horaria.setSuffix(" h")
         self.spin_carga_horaria.setMinimumWidth(130)
 
-        self.spin_custo_total = QDoubleSpinBox()
+        self.spin_custo_total = DoubleSpinBoxSemScroll()
         self.spin_custo_total.setRange(0.0, 99999999.99)
         self.spin_custo_total.setDecimals(2)
         self.spin_custo_total.setPrefix("R$ ")
@@ -156,31 +158,31 @@ class TabConfigWidget(QWidget):
         ):
             sinal_campo.connect(self._atualizar_validacao_campos)
 
-        layout.addWidget(card_gerais)
+        layout.addWidget(self.card_gerais)
 
-        # Card 2: Critérios e E-mails Ignorados
-        card_criterios = QFrame()
-        card_criterios.setProperty("class", "Card")
-        crit_v = QVBoxLayout(card_criterios)
-        crit_v.setContentsMargins(14, 12, 14, 12)
-        crit_v.setSpacing(8)
+        # Card 2: Critérios de Aprovação
+        self.card_criterios = QFrame()
+        self.card_criterios.setProperty("class", "Card")
+        crit_v = QVBoxLayout(self.card_criterios)
+        crit_v.setContentsMargins(14, 10, 14, 10)
+        crit_v.setSpacing(6)
 
-        lbl_c = QLabel("Critérios de Aprovação e E-mails Ignorados")
+        lbl_c = QLabel("Critérios de Aprovação")
         lbl_c.setProperty("class", "SectionHeader")
         crit_v.addWidget(lbl_c)
 
         criterios_row = QHBoxLayout()
-        self.spin_pct_carga = QSpinBox()
+        self.spin_pct_carga = SpinBoxSemScroll()
         self.spin_pct_carga.setRange(0, 100)
         self.spin_pct_carga.setSuffix("%")
         self.spin_pct_carga.setMinimumWidth(100)
 
-        self.spin_pct_encontros = QSpinBox()
+        self.spin_pct_encontros = SpinBoxSemScroll()
         self.spin_pct_encontros.setRange(0, 100)
         self.spin_pct_encontros.setSuffix("%")
         self.spin_pct_encontros.setMinimumWidth(100)
 
-        self.spin_tempo_min = QSpinBox()
+        self.spin_tempo_min = SpinBoxSemScroll()
         self.spin_tempo_min.setRange(0, 600)
         self.spin_tempo_min.setSuffix(" min")
         self.spin_tempo_min.setMinimumWidth(115)
@@ -195,25 +197,38 @@ class TabConfigWidget(QWidget):
         criterios_row.addWidget(self.spin_tempo_min)
         criterios_row.addStretch(1)
         crit_v.addLayout(criterios_row)
+        layout.addWidget(self.card_criterios)
+
+        # Card 3: E-mails Ignorados na Apuração
+        self.card_ignorados = QFrame()
+        self.card_ignorados.setProperty("class", "Card")
+        ign_v = QVBoxLayout(self.card_ignorados)
+        ign_v.setContentsMargins(14, 10, 14, 10)
+        ign_v.setSpacing(6)
 
         topo_ign = QHBoxLayout()
-        lbl_ign = QLabel("E-mails ignorados na apuração (organizadores, instrutores, apoio técnico):")
-        lbl_ign.setProperty("class", "MutedText")
+        lbl_ign_tit = QLabel("E-mails Ignorados na Apuração")
+        lbl_ign_tit.setProperty("class", "SectionHeader")
         self.lbl_qtd_ignorados = QLabel("0 cadastrado(s)")
         self.lbl_qtd_ignorados.setProperty("class", "MutedText")
-        topo_ign.addWidget(lbl_ign, 1)
+        topo_ign.addWidget(lbl_ign_tit, 1)
         topo_ign.addWidget(self.lbl_qtd_ignorados)
-        crit_v.addLayout(topo_ign)
+        ign_v.addLayout(topo_ign)
+
+        lbl_ign = QLabel("Organizadores, instrutores e apoio técnico que não devem entrar na apuração ou receber certificado.")
+        lbl_ign.setProperty("class", "MutedText")
+        lbl_ign.setWordWrap(True)
+        ign_v.addWidget(lbl_ign)
 
         self.txt_ignorar_emails = ListaEmailsIgnoradosWidget()
         self.txt_ignorar_emails.definir_fornecedor_participantes(self._listar_participantes_das_listas)
         self.txt_ignorar_emails.textChanged.connect(self._atualizar_validacao_campos)
-        crit_v.addWidget(self.txt_ignorar_emails)
-        layout.addWidget(card_criterios)
+        ign_v.addWidget(self.txt_ignorar_emails)
+        layout.addWidget(self.card_ignorados)
 
         layout.addStretch(1)
-        scroll.setWidget(conteudo)
-        root.addWidget(scroll, 1)
+        self.scroll_area.setWidget(conteudo)
+        root.addWidget(self.scroll_area, 1)
 
         # Rodapé de ações
         rodape = QHBoxLayout()
