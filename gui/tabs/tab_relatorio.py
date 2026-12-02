@@ -248,7 +248,7 @@ class _PainelMatrizPresencas(QWidget):
         v.addLayout(filtros_m)
 
         lbl_dica = QLabel(
-            "Dica: dê duplo clique em qualquer célula de encontro ('Ausente'/'Falta', 'Presente' parcial ou 'Justificado') "
+            "Dica: dê duplo clique em qualquer célula de encontro ('Ausente', 'Presente' parcial ou 'Justificado') "
             "— ou selecione o encontro e clique em 'Justificar / Editar Falta...' — para abonar o tempo. "
             "A coluna Nome permanece fixa à esquerda durante a rolagem horizontal."
         )
@@ -381,7 +381,7 @@ class _PainelMatrizPresencas(QWidget):
                     st_u = status.upper()
                     if compacto:
                         if st_u == "AUSENTE":
-                            texto_cel = "Falta"
+                            texto_cel = f"✕ {_formatar_duracao_hh_mm(dur)}"
                         elif st_u == "JUSTIFICADO":
                             texto_cel = f"Just. {_formatar_duracao_hh_mm(dur)}"
                         else:

@@ -1586,7 +1586,8 @@ class TestGuiBase(unittest.TestCase):
         self.assertEqual(tbl.horizontalHeaderItem(2).text(), "E1 • 11/09")
         self.assertLess(tbl.columnWidth(2), larg_enc_normal)
         self.assertEqual(tbl.item(0, 2).text(), "✓ 03:45")
-        self.assertEqual(tbl.item(0, 4).text(), "Falta")
+        self.assertEqual(tbl.item(0, 4).text(), "✕ 00:00")
+        self.assertEqual(tbl.item(0, 4).foreground().color().name().lower(), "#c62828")
         self.assertTrue(tbl.view_congelada.isVisibleTo(tbl))
 
         # 3. Janela expandida herda filtros/opções, mantém Nome congelado e sincroniza de volta ao fechar
