@@ -1449,9 +1449,10 @@ def aplicar_justificativas(
     justificativas: Optional[List[Dict[str, Any]]] = None,
 ) -> pd.DataFrame:
     """
-    Aplica justificativas de falta registradas no curso:
-    para cada justificativa cujo participante esteja 'Ausente' no encontro correspondente,
-    define Comparecimento N = 'Justificado', abona o tempo em Encontro N e recalcula 'Presenças'.
+    Aplica justificativas/abonos registrados no curso:
+    para cada registro correspondente no curso (seja 'Ausente' ou 'Presente' com
+    saída antecipada/parcial), define Comparecimento N = 'Justificado', garante o
+    maior tempo entre o registrado e o abonado em Encontro N e recalcula 'Presenças'.
     """
     if relatorio is None or relatorio.empty or not justificativas:
         return relatorio
@@ -1486,10 +1487,6 @@ def aplicar_justificativas(
         if idx_alvo is None and nome_j:
             idx_alvo = por_nome.get(nome_j)
         if idx_alvo is None:
-            continue
-
-        status_atual = str(relatorio.at[idx_alvo, col_comp]).strip().upper()
-        if status_atual == "PRESENTE":
             continue
 
         tempo_abonado = max(0, int(just.get("tempo_abonado_segundos", 0) or 0))

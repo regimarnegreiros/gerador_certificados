@@ -1613,6 +1613,92 @@ class TestGuiBase(unittest.TestCase):
         self.assertIsNone(tab._dlg_expandido)
         tab.close()
 
+    def test_tab_relatorio_abonar_saida_em_encontro_presente_parcial(self):
+        from pptx import Presentation
+        from PySide6.QtWidgets import QMessageBox
+        from core.cursos_repo import obter_curso
+        from gui.tabs.tab_relatorio import _DialogJustificativa
+
+        raiz = self.temp_dir / "dados_presente_parcial"
+        staging = self.temp_dir / "staging_pp"
+        staging.mkdir(parents=True, exist_ok=True)
+
+        arq_serv = staging / "servidores.xlsx"
+        pd.DataFrame({
+            "NOME SERVIDOR": ["CARLOS ALMEIDA"],
+            "UORG": ["SGP"],
+            "EMAIL": ["carlos@anm.gov.br"],
+        }).to_excel(arq_serv, index=False)
+
+        arq_mod = staging / "modelo.pptx"
+        prs = Presentation()
+        prs.slides.add_slide(prs.slide_layouts[6])
+        prs.save(arq_mod)
+
+        arq_conv = staging / "conv.csv"
+        arq_conv.write_text("Relatório\nData\nNome\nCARLOS ALMEIDA <carlos@anm.gov.br>\n", encoding="utf-8")
+
+        arq_pres = staging / "dia_1.csv"
+        arq_pres.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/10/26, 8:00:00 AM\n"
+            "Hora de término\t8/10/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\n"
+            "Nome\tEmail\tDuração da Reunião\n"
+            "Carlos Almeida\tcarlos@anm.gov.br\t1h 0m 0s\n",
+            encoding="utf-16",
+        )
+
+        janela = MainWindow(raiz_dados=raiz)
+        janela._ao_definir_servidores_global([str(arq_serv)])
+        janela._ao_definir_modelo_global([str(arq_mod)])
+        id_curso = janela.acao_novo_curso("Curso Presença Parcial")
+        janela.tab_arquivos._ao_importar_convidados([str(arq_conv)])
+        janela.tab_arquivos._ao_importar_presencas([str(arq_pres)])
+
+        with patch.object(QMessageBox, "warning", side_effect=lambda _p, t, m: self.fail(f"WARN: {t}: {m}")), \
+             patch.object(QMessageBox, "critical", side_effect=lambda _p, t, m: self.fail(f"CRIT: {t}: {m}")):
+            janela.tab_relatorio.acao_gerar_relatorio()
+            self._aguardar_worker(janela)
+
+            tbl = janela.tab_relatorio.tabela_matriz
+            self.assertEqual(tbl.item(0, 2).text(), "Presente (01:00:00)")
+            self.assertEqual(tbl.item(0, 6).text(), "NÃO APTO")
+
+            # Duplo clique na célula 'Presente (01:00:00)' abre diálogo de abono complementar
+            def _fake_exec_pp(dlg_self):
+                self.assertIn("Abonar Saída", dlg_self.windowTitle())
+                self.assertEqual(dlg_self.txt_tempo.time().toString("HH:mm:ss"), "04:00:00")
+                dlg_self.txt_motivo.setText("Saiu no meio do encontro por demanda urgente")
+                dlg_self._ao_confirmar()
+                return dlg_self.result()
+
+            with patch.object(_DialogJustificativa, "exec", _fake_exec_pp):
+                janela.tab_relatorio._ao_duplo_clique_celula(0, 2)
+                self._aguardar_worker(janela)
+
+            self.assertEqual(tbl.item(0, 2).text(), "Justificado (04:00:00)")
+            self.assertEqual(tbl.item(0, 6).text(), "APTO")
+            _, cfg_j = obter_curso(id_curso, raiz=raiz)
+            self.assertEqual(len(cfg_j.justificativas), 1)
+            self.assertEqual(cfg_j.justificativas[0].tempo_abonado_segundos, 14400)
+
+            # Ao remover justificativa, restaura presença parcial original de 01:00:00
+            def _fake_exec_rem(dlg_self):
+                dlg_self._ao_remover()
+                return dlg_self.result()
+
+            with patch.object(_DialogJustificativa, "exec", _fake_exec_rem):
+                janela.tab_relatorio._ao_duplo_clique_celula(0, 2)
+                self._aguardar_worker(janela)
+
+            self.assertEqual(tbl.item(0, 2).text(), "Presente (01:00:00)")
+            self.assertEqual(tbl.item(0, 6).text(), "NÃO APTO")
+
+        janela.close()
+
 
 if __name__ == "__main__":
     unittest.main()

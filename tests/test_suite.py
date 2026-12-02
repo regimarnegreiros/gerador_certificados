@@ -2106,6 +2106,51 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertEqual(mapa_info["Horário de Início"], "Variável por encontro")
         self.assertEqual(mapa_info["Horário de Fim"], "Variável por encontro")
 
+    def test_abonar_complementar_carga_em_encontro_com_presenca_parcial(self):
+        """Permite abonar tempo adicional em encontro onde o servidor já consta 'Presente' (saída parcial)."""
+        df = pd.DataFrame([
+            {
+                "Nome": "SERVIDORA PARCIAL",
+                "Email": "parcial@anm.gov.br",
+                "UORG": "SGP",
+                "Encontro 1": "01:00:00",
+                "Comparecimento 1": "Presente",
+                "Presenças": 1,
+            }
+        ])
+        res = aplicar_justificativas(
+            df,
+            [Path("dia_1.csv")],
+            justificativas=[
+                {
+                    "nome": "SERVIDORA PARCIAL",
+                    "email": "parcial@anm.gov.br",
+                    "arquivo_encontro": "dia_1.csv",
+                    "tempo_abonado_segundos": 14400,
+                    "motivo": "Saída antecipada em demanda urgente",
+                }
+            ],
+        )
+        self.assertEqual(res.at[0, "Comparecimento 1"], "Justificado")
+        self.assertEqual(res.at[0, "Encontro 1"], "4:00:00")
+        self.assertEqual(res.at[0, "Presenças"], 1)
+
+        # Mesmo com tempo informado menor que a presença real, preserva a presença registrada
+        res_menor = aplicar_justificativas(
+            df,
+            [Path("dia_1.csv")],
+            justificativas=[
+                {
+                    "nome": "SERVIDORA PARCIAL",
+                    "email": "parcial@anm.gov.br",
+                    "arquivo_encontro": "dia_1.csv",
+                    "tempo_abonado_segundos": 1800,
+                }
+            ],
+        )
+        self.assertEqual(res_menor.at[0, "Comparecimento 1"], "Justificado")
+        self.assertEqual(res_menor.at[0, "Encontro 1"], "1:00:00")
+
     def test_ausencia_de_core_ui_e_callbacks_certificados_emails(self):
         import threading
         from unittest.mock import MagicMock, patch

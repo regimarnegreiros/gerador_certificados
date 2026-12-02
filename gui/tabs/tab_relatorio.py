@@ -41,6 +41,8 @@ from core.cursos_repo import (
 from core.presenca import (
     carregar_matriz_presencas,
     gerar_relatorio,
+    segundos_em_formato_digital,
+    tempo_em_segundos,
 )
 from core.validator import ValidationError, validar_estrutura_curso
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
@@ -73,31 +75,57 @@ class _DialogJustificativa(QDialog):
         tempo_sugerido_seg: int,
         motivo_atual: str = "",
         ja_justificado: bool = False,
+        tempo_registrado_seg: int = 0,
+        status_atual: str = "AUSENTE",
         parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Justificar Falta" if not ja_justificado else "Editar / Remover Justificativa")
-        self.setMinimumWidth(420)
+        presente_parcial = (not ja_justificado) and str(status_atual or "").strip().upper() == "PRESENTE"
+        if ja_justificado:
+            titulo_dlg = "Editar / Remover Justificativa"
+        elif presente_parcial:
+            titulo_dlg = "Abonar Saída / Complementar Carga Horária"
+        else:
+            titulo_dlg = "Justificar Falta"
+        self.setWindowTitle(titulo_dlg)
+        self.setMinimumWidth(440)
         self.remover_solicitado = False
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
-        lbl_info = QLabel(f"Participante: <b>{nome_participante}</b><br>Encontro: <b>{titulo_encontro}</b>")
+        linhas_info = [
+            f"Participante: <b>{nome_participante}</b>",
+            f"Encontro: <b>{titulo_encontro}</b>",
+        ]
+        if tempo_registrado_seg > 0:
+            linhas_info.append(
+                f"Presença registrada neste encontro: <b>{segundos_em_formato_digital(tempo_registrado_seg)}</b>"
+            )
+        lbl_info = QLabel("<br>".join(linhas_info))
         lbl_info.setWordWrap(True)
         layout.addWidget(lbl_info)
 
         form = QFormLayout()
-        self.txt_tempo = CampoDuracaoTimeEdit(segundos_iniciais=tempo_sugerido_seg)
+        tempo_inicial = max(tempo_sugerido_seg, tempo_registrado_seg) if tempo_registrado_seg > 0 else tempo_sugerido_seg
+        self.txt_tempo = CampoDuracaoTimeEdit(segundos_iniciais=tempo_inicial)
         self.txt_tempo.setMinimumWidth(140)
         self.txt_motivo = QLineEdit(motivo_atual)
-        self.txt_motivo.setPlaceholderText("Opcional (ex: Atestado médico, missão institucional)")
+        self.txt_motivo.setPlaceholderText("Opcional (ex: Atestado médico, missão institucional, saída antecipada)")
 
-        form.addRow("Tempo a abonar (HH:MM:SS):", self.txt_tempo)
+        rotulo_tempo = "Tempo final do encontro (HH:MM:SS):" if tempo_registrado_seg > 0 else "Tempo a abonar (HH:MM:SS):"
+        form.addRow(rotulo_tempo, self.txt_tempo)
         form.addRow("Motivo / Observação:", self.txt_motivo)
         layout.addLayout(form)
 
-        lbl_dica_tempo = QLabel("Use apenas dígitos ou as setas ↑/↓ para ajustar horas, minutos e segundos (mínimo 00:00:01).")
+        if tempo_registrado_seg > 0:
+            dica_txt = (
+                "O sistema manterá o maior tempo entre a presença já registrada e o valor final informado acima. "
+                "Use apenas dígitos ou as setas ↑/↓ para ajustar."
+            )
+        else:
+            dica_txt = "Use apenas dígitos ou as setas ↑/↓ para ajustar horas, minutos e segundos (mínimo 00:00:01)."
+        lbl_dica_tempo = QLabel(dica_txt)
         lbl_dica_tempo.setProperty("class", "MutedText")
         lbl_dica_tempo.setWordWrap(True)
         layout.addWidget(lbl_dica_tempo)
@@ -220,8 +248,8 @@ class _PainelMatrizPresencas(QWidget):
         v.addLayout(filtros_m)
 
         lbl_dica = QLabel(
-            "Dica: dê duplo clique em qualquer célula marcada como 'Ausente'/'Falta' ou 'Justificado' "
-            "(ou selecione a linha e clique em 'Justificar / Editar Falta...') para abonar o tempo. "
+            "Dica: dê duplo clique em qualquer célula de encontro ('Ausente'/'Falta', 'Presente' parcial ou 'Justificado') "
+            "— ou selecione o encontro e clique em 'Justificar / Editar Falta...' — para abonar o tempo. "
             "A coluna Nome permanece fixa à esquerda durante a rolagem horizontal."
         )
         lbl_dica.setProperty("class", "MutedText")
@@ -364,7 +392,7 @@ class _PainelMatrizPresencas(QWidget):
                     item_e = QTableWidgetItem(texto_cel)
                     item_e.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     item_e.setData(Qt.ItemDataRole.UserRole, idx_e)
-                    item_e.setToolTip(f"{titulos[idx_e]}: {status} ({dur})")
+                    item_e.setToolTip(f"{titulos[idx_e]}: {status} ({dur}) — duplo clique para justificar/abonar")
 
                     if st_u == "AUSENTE":
                         item_e.setForeground(QColor("#C62828"))
@@ -460,7 +488,11 @@ class _PainelMatrizPresencas(QWidget):
                         idx_alvo = idx_e
                         break
             if idx_alvo is None:
-                QMessageBox.information(self, "Selecione o encontro", "Clique diretamente na coluna do encontro que deseja justificar.")
+                QMessageBox.information(
+                    self,
+                    "Selecione o encontro",
+                    "Clique diretamente na coluna do encontro que deseja justificar ou abonar.",
+                )
                 return None
             col = 2 + idx_alvo
         return row, col
@@ -862,14 +894,7 @@ class TabRelatorioWidget(QWidget):
         enc_cfg = self._cfg.encontros[idx_enc]
         enc_status = p["encontros"][idx_enc] if idx_enc < len(p.get("encontros", [])) else {}
         status_atual = str(enc_status.get("status", "Ausente")).strip().upper()
-
-        if status_atual == "PRESENTE":
-            QMessageBox.information(
-                parent_widget,
-                "Encontro já validado",
-                f"{p['nome']} já consta como 'Presente' em '{titulos[idx_enc]}'.",
-            )
-            return
+        tempo_registrado_seg = tempo_em_segundos(enc_status.get("duracao", "00:00:00"))
 
         ja_just = status_atual == "JUSTIFICADO"
         just_existente = next(
@@ -887,7 +912,10 @@ class TabRelatorioWidget(QWidget):
         tempo_sugerido = (
             just_existente.tempo_abonado_segundos
             if just_existente is not None
-            else calcular_tempo_sugerido_encontro(self._cfg, enc_cfg.arquivo)
+            else max(
+                calcular_tempo_sugerido_encontro(self._cfg, enc_cfg.arquivo),
+                tempo_registrado_seg,
+            )
         )
 
         dlg = _DialogJustificativa(
@@ -896,6 +924,8 @@ class TabRelatorioWidget(QWidget):
             tempo_sugerido_seg=tempo_sugerido,
             motivo_atual=just_existente.motivo if just_existente else "",
             ja_justificado=ja_just,
+            tempo_registrado_seg=tempo_registrado_seg if not ja_just else 0,
+            status_atual=status_atual,
             parent=parent_widget,
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -918,7 +948,8 @@ class TabRelatorioWidget(QWidget):
                 tempo_abonado_segundos=dlg.obter_tempo_segundos(),
                 motivo=dlg.obter_motivo(),
             )
-            self.log_solicitado.emit("sucesso", f"Falta justificada: {p['nome']} ({enc_cfg.arquivo})")
+            acao_msg = "Abono complementar aplicado" if status_atual == "PRESENTE" else "Falta justificada"
+            self.log_solicitado.emit("sucesso", f"{acao_msg}: {p['nome']} ({enc_cfg.arquivo})")
 
         self._cfg = cfg_novo
         self.curso_atualizado.emit(cfg_novo)
