@@ -4,7 +4,7 @@ Aba 4: Conferência de participantes aptos, emissão unificada dos certificados
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
@@ -12,9 +12,11 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+import shiboken6
 
 from core.app_paths import localizar_modelo_global, obter_pasta_saida_curso
 from core.caminhos import (
@@ -51,6 +54,325 @@ from gui.widgets.diagnostico_dialog import BannerDiagnosticoWidget, exibir_bloqu
 from gui.workers import BaseTaskWorker
 
 
+class _PainelTabelaCertificados(QWidget):
+    """Painel reutilizável com filtros, busca e tabela de certificados individuais."""
+
+    visualizar_solicitado = Signal(object)
+    baixar_solicitado = Signal(object)
+    expandir_solicitado = Signal()
+
+    def __init__(self, permitir_expandir: bool = True, parent=None):
+        super().__init__(parent)
+        self._permitir_expandir = permitir_expandir
+        self._pasta_pdf: Optional[Path] = None
+        self._df_relatorio: Optional[pd.DataFrame] = None
+        self._df_aptos: pd.DataFrame = pd.DataFrame()
+        self._df_nao_aptos: pd.DataFrame = pd.DataFrame()
+        self._bloqueando_estado = False
+        self._construir_ui()
+
+    def _construir_ui(self) -> None:
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+
+        topo_tab = QHBoxLayout()
+        lbl_prev = QLabel("Conferência de Participantes e Certificados Individuais")
+        lbl_prev.setProperty("class", "SectionHeader")
+
+        self.lbl_contagem = QLabel("")
+        self.lbl_contagem.setProperty("class", "MutedText")
+
+        self.btn_expandir: Optional[QPushButton] = None
+        if self._permitir_expandir:
+            self.btn_expandir = QPushButton("Expandir Visualização ⤢")
+            self.btn_expandir.setToolTip(
+                "Abre a tabela de conferência e certificados individuais em uma janela ampla/maximizada"
+            )
+            self.btn_expandir.setEnabled(False)
+            self.btn_expandir.clicked.connect(self.expandir_solicitado.emit)
+
+        topo_tab.addWidget(lbl_prev)
+        topo_tab.addWidget(self.lbl_contagem, 1)
+        if self.btn_expandir is not None:
+            topo_tab.addWidget(self.btn_expandir)
+        v.addLayout(topo_tab)
+
+        filtros_tab = QHBoxLayout()
+        filtros_tab.setSpacing(8)
+
+        self.txt_busca = QLineEdit()
+        self.txt_busca.setPlaceholderText("Buscar participante por nome, UORG ou e-mail...")
+        self.txt_busca.setMinimumWidth(200)
+        self.txt_busca.textChanged.connect(self._ao_alterar_filtro)
+
+        self.cmb_filtro = QComboBox()
+        self.cmb_filtro.setMinimumWidth(165)
+        self.cmb_filtro.addItems(["Somente Aptos", "Somente Não Aptos", "Todos"])
+        self.cmb_filtro.currentIndexChanged.connect(self._ao_alterar_filtro)
+
+        filtros_tab.addWidget(self.txt_busca, 2)
+        filtros_tab.addWidget(self.cmb_filtro, 1)
+        v.addLayout(filtros_tab)
+
+        lbl_dica = QLabel(
+            "Após gerar, clique em 'Ver' (ou dê duplo clique na linha) para abrir o certificado individual "
+            "ou em 'Baixar...' para salvar uma cópia."
+        )
+        lbl_dica.setProperty("class", "MutedText")
+        lbl_dica.setWordWrap(True)
+        v.addWidget(lbl_dica)
+
+        self.tabela = QTableWidget(0, 7)
+        self.tabela.setHorizontalHeaderLabels([
+            "Nome",
+            "UORG",
+            "E-mail",
+            "Presenças",
+            "CH Total",
+            "Situação",
+            "Certificado",
+        ])
+        self.tabela.setAlternatingRowColors(True)
+        self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabela.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tabela.verticalHeader().setVisible(False)
+        self.tabela.cellDoubleClicked.connect(self._ao_duplo_clique_linha)
+        self.ajustar_tabela()
+        v.addWidget(self.tabela, 1)
+
+    def ajustar_tabela(self) -> None:
+        ajustar_colunas_tabela(
+            self.tabela,
+            larguras_minimas={0: 155, 1: 68, 2: 145, 3: 74, 4: 74, 5: 76, 6: 142},
+            larguras_maximas={1: 95, 2: 185, 3: 88, 4: 88, 5: 90, 6: 154},
+            col_expandir=0,
+            altura_linha=38,
+            esticar_ultima=False,
+        )
+
+    def _ao_alterar_filtro(self, *_args) -> None:
+        if not self._bloqueando_estado:
+            self.renderizar()
+
+    def definir_dados(
+        self,
+        df_relatorio: Optional[pd.DataFrame],
+        df_aptos: pd.DataFrame,
+        df_nao_aptos: pd.DataFrame,
+        pasta_pdf: Optional[Path],
+    ) -> None:
+        self._df_relatorio = df_relatorio
+        self._df_aptos = df_aptos
+        self._df_nao_aptos = df_nao_aptos
+        self._pasta_pdf = pasta_pdf
+        if self.btn_expandir is not None:
+            self.btn_expandir.setEnabled(self._df_relatorio is not None)
+        self.renderizar()
+
+    def obter_estado(self) -> Dict[str, Any]:
+        return {
+            "busca": self.txt_busca.text(),
+            "filtro_idx": self.cmb_filtro.currentIndex(),
+        }
+
+    def aplicar_estado(self, estado: Dict[str, Any], renderizar_agora: bool = True) -> None:
+        self._bloqueando_estado = True
+        try:
+            self.txt_busca.blockSignals(True)
+            self.cmb_filtro.blockSignals(True)
+            self.txt_busca.setText(str(estado.get("busca", "")))
+            idx_f = int(estado.get("filtro_idx", 0))
+            if 0 <= idx_f < self.cmb_filtro.count():
+                self.cmb_filtro.setCurrentIndex(idx_f)
+        finally:
+            self.txt_busca.blockSignals(False)
+            self.cmb_filtro.blockSignals(False)
+            self._bloqueando_estado = False
+        if renderizar_agora:
+            self.renderizar()
+
+    def _obter_dataframe_filtrado(self) -> pd.DataFrame:
+        if self._df_relatorio is None:
+            return pd.DataFrame()
+        idx_f = self.cmb_filtro.currentIndex()
+        if idx_f == 0:
+            df = self._df_aptos
+        elif idx_f == 1:
+            df = self._df_nao_aptos
+        else:
+            df = self._df_relatorio
+
+        termo = self.txt_busca.text().strip().lower()
+        if not termo or df.empty:
+            return df
+
+        mascara = pd.Series(False, index=df.index)
+        for col in ("Nome", "UORG", "Email"):
+            if col in df.columns:
+                serie = df[col].fillna("").astype(str).str.lower()
+                mascara = mascara | serie.str.contains(termo, regex=False)
+        return df[mascara]
+
+    def renderizar(self) -> None:
+        self.tabela.setRowCount(0)
+
+        if self._df_relatorio is None or self._df_relatorio.empty:
+            self.lbl_contagem.setText("")
+            self.ajustar_tabela()
+            return
+
+        df = self._obter_dataframe_filtrado()
+        total = len(self._df_relatorio)
+        if len(df) == total:
+            self.lbl_contagem.setText(f"({total} participante(s))")
+        else:
+            self.lbl_contagem.setText(f"({len(df)} de {total} exibidos)")
+
+        negrito = QFont()
+        negrito.setBold(True)
+
+        for _, row_s in df.iterrows():
+            r = self.tabela.rowCount()
+            self.tabela.insertRow(r)
+            nome = str(row_s.get("Nome", "")).strip()
+            apto = str(row_s.get("Apto por CH", "")).strip()
+            eh_apto = apto.upper() == "APTO"
+            vals = [
+                nome,
+                str(row_s.get("UORG", "") if pd.notna(row_s.get("UORG")) else ""),
+                str(row_s.get("Email", "") if pd.notna(row_s.get("Email")) else ""),
+                str(row_s.get("Presenças", "") if pd.notna(row_s.get("Presenças")) else ""),
+                str(row_s.get("CH Total", "") if pd.notna(row_s.get("CH Total")) else ""),
+                apto,
+            ]
+            for c_idx, txt in enumerate(vals):
+                it = QTableWidgetItem(txt)
+                if c_idx >= 3:
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if c_idx == 5:
+                    it.setFont(negrito)
+                    if eh_apto:
+                        it.setForeground(QColor("#168821"))
+                        it.setBackground(QColor("#E8F5E9"))
+                    else:
+                        it.setForeground(QColor("#C62828"))
+                        it.setBackground(QColor("#FFEBEE"))
+                self.tabela.setItem(r, c_idx, it)
+
+            caminho_ind = (
+                localizar_certificado_pdf(self._pasta_pdf, nome)
+                if eh_apto and self._pasta_pdf is not None and nome
+                else None
+            )
+            tem_pdf = caminho_ind is not None and existe_com_fallback(caminho_ind)
+
+            item_nome = self.tabela.item(r, 0)
+            if item_nome is not None:
+                item_nome.setData(Qt.ItemDataRole.UserRole, str(caminho_ind) if tem_pdf else "")
+
+            if tem_pdf and caminho_ind is not None:
+                acoes_wrap = criar_botoes_acao_tabela(
+                    [
+                        (
+                            "Ver",
+                            lambda _chk=False, p=caminho_ind: self.visualizar_solicitado.emit(p),
+                            "TablePrimaryButton",
+                            f"Abrir certificado PDF de {nome}",
+                        ),
+                        (
+                            "Baixar...",
+                            lambda _chk=False, p=caminho_ind: self.baixar_solicitado.emit(p),
+                            "TableSecondaryButton",
+                            f"Salvar cópia do certificado de {nome}",
+                        ),
+                    ]
+                )
+                self.tabela.setCellWidget(r, 6, acoes_wrap)
+            else:
+                it_cert = QTableWidgetItem("Pendente" if eh_apto else "—")
+                it_cert.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it_cert.setForeground(QColor("#64748B" if eh_apto else "#94A3B8"))
+                self.tabela.setItem(r, 6, it_cert)
+
+        self.ajustar_tabela()
+
+    def _ao_duplo_clique_linha(self, row: int, _col: int) -> None:
+        item_nome = self.tabela.item(row, 0)
+        if item_nome is None:
+            return
+        caminho_str = str(item_nome.data(Qt.ItemDataRole.UserRole) or "").strip()
+        if caminho_str:
+            self.visualizar_solicitado.emit(Path(caminho_str))
+
+
+class _DialogCertificadosExpandido(QDialog):
+    """Janela maximizada/ampliada para conferência ampla de participantes e certificados."""
+
+    def __init__(
+        self,
+        resumo_texto: str,
+        df_relatorio: Optional[pd.DataFrame],
+        df_aptos: pd.DataFrame,
+        df_nao_aptos: pd.DataFrame,
+        pasta_pdf: Optional[Path],
+        estado_inicial: Dict[str, Any],
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Conferência Ampliada de Participantes e Certificados — ANM")
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowMinimizeButtonHint
+        )
+        self.resize(1180, 760)
+        self._construir_ui(resumo_texto)
+        self.painel.aplicar_estado(estado_inicial, renderizar_agora=False)
+        self.painel.definir_dados(df_relatorio, df_aptos, df_nao_aptos, pasta_pdf)
+
+    def _construir_ui(self, resumo_texto: str) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
+
+        card_res = QFrame()
+        card_res.setProperty("class", "Card")
+        res_h = QHBoxLayout(card_res)
+        res_h.setContentsMargins(14, 10, 14, 10)
+        res_h.setSpacing(10)
+
+        self.lbl_resumo = QLabel(resumo_texto)
+        self.lbl_resumo.setProperty("class", "MutedText")
+        self.lbl_resumo.setWordWrap(True)
+
+        btn_fechar = QPushButton("Fechar Visualização")
+        btn_fechar.clicked.connect(self.accept)
+
+        res_h.addWidget(self.lbl_resumo, 1)
+        res_h.addWidget(btn_fechar)
+        root.addWidget(card_res)
+
+        card_tab = QFrame()
+        card_tab.setProperty("class", "Card")
+        tab_v = QVBoxLayout(card_tab)
+        tab_v.setContentsMargins(14, 12, 14, 12)
+        self.painel = _PainelTabelaCertificados(permitir_expandir=False)
+        tab_v.addWidget(self.painel, 1)
+        root.addWidget(card_tab, 1)
+
+    def atualizar_conteudo(
+        self,
+        resumo_texto: str,
+        df_relatorio: Optional[pd.DataFrame],
+        df_aptos: pd.DataFrame,
+        df_nao_aptos: pd.DataFrame,
+        pasta_pdf: Optional[Path],
+    ) -> None:
+        self.lbl_resumo.setText(resumo_texto)
+        self.painel.definir_dados(df_relatorio, df_aptos, df_nao_aptos, pasta_pdf)
+
+
 class TabCertificadosWidget(QWidget):
     """Aba 4: Emissão unificada e visualização/download de certificados individuais e consolidados."""
 
@@ -71,6 +393,7 @@ class TabCertificadosWidget(QWidget):
         self._df_nao_aptos: pd.DataFrame = pd.DataFrame()
         self._caminho_pdf_junto: Optional[Path] = None
         self._caminho_ppt_junto: Optional[Path] = None
+        self._dlg_expandido: Optional[_DialogCertificadosExpandido] = None
         self._construir_ui()
 
     def _construir_ui(self) -> None:
@@ -122,43 +445,18 @@ class TabCertificadosWidget(QWidget):
         tab_v.setContentsMargins(14, 12, 14, 12)
         tab_v.setSpacing(8)
 
-        topo_tab = QHBoxLayout()
-        lbl_prev = QLabel("Conferência de Participantes e Certificados Individuais")
-        lbl_prev.setProperty("class", "SectionHeader")
+        self.painel_tabela = _PainelTabelaCertificados(permitir_expandir=True)
+        self.painel_tabela.visualizar_solicitado.connect(self._visualizar_certificado_individual)
+        self.painel_tabela.baixar_solicitado.connect(self._baixar_certificado_individual)
+        self.painel_tabela.expandir_solicitado.connect(self._ao_expandir_visualizacao)
 
-        self.cmb_filtro = QComboBox()
-        self.cmb_filtro.addItems(["Somente Aptos", "Somente Não Aptos", "Todos"])
-        self.cmb_filtro.currentIndexChanged.connect(self._renderizar_tabela)
+        self.cmb_filtro = self.painel_tabela.cmb_filtro
+        self.txt_busca = self.painel_tabela.txt_busca
+        self.lbl_contagem = self.painel_tabela.lbl_contagem
+        self.btn_expandir = self.painel_tabela.btn_expandir
+        self.tabela = self.painel_tabela.tabela
 
-        topo_tab.addWidget(lbl_prev, 1)
-        topo_tab.addWidget(self.cmb_filtro)
-        tab_v.addLayout(topo_tab)
-
-        lbl_dica = QLabel(
-            "Após gerar, clique em 'Ver' (ou dê duplo clique na linha) para abrir o certificado individual "
-            "ou em 'Baixar...' para salvar uma cópia."
-        )
-        lbl_dica.setProperty("class", "MutedText")
-        lbl_dica.setWordWrap(True)
-        tab_v.addWidget(lbl_dica)
-
-        self.tabela = QTableWidget(0, 7)
-        self.tabela.setHorizontalHeaderLabels([
-            "Nome",
-            "UORG",
-            "E-mail",
-            "Presenças",
-            "CH Total",
-            "Situação",
-            "Certificado",
-        ])
-        self.tabela.setAlternatingRowColors(True)
-        self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.tabela.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.tabela.verticalHeader().setVisible(False)
-        self.tabela.cellDoubleClicked.connect(self._ao_duplo_clique_linha)
-        self._ajustar_tabela()
-        tab_v.addWidget(self.tabela, 1)
+        tab_v.addWidget(self.painel_tabela, 1)
         layout.addWidget(card_tab, 1)
 
         # Card 3: Arquivos consolidados e exportação
@@ -200,14 +498,7 @@ class TabCertificadosWidget(QWidget):
         layout.addWidget(card_saida)
 
     def _ajustar_tabela(self) -> None:
-        ajustar_colunas_tabela(
-            self.tabela,
-            larguras_minimas={0: 155, 1: 68, 2: 145, 3: 74, 4: 74, 5: 76, 6: 142},
-            larguras_maximas={1: 95, 2: 185, 3: 88, 4: 88, 5: 90, 6: 154},
-            col_expandir=0,
-            altura_linha=38,
-            esticar_ultima=False,
-        )
+        self.painel_tabela.ajustar_tabela()
 
     def carregar_curso(self, pasta_curso: Path, cfg: CursoConfig) -> None:
         self._pasta_curso = pasta_curso
@@ -263,112 +554,73 @@ class TabCertificadosWidget(QWidget):
             f"PPTX único: {'Sim' if self._caminho_ppt_junto else 'Não'}"
         )
 
+    def _obter_pasta_pdf(self) -> Optional[Path]:
+        if self._pasta_curso is None:
+            return None
+        return obter_pasta_saida_curso(self._pasta_curso) / "certificados_pdf"
+
+    def _sincronizar_dialog_expandido(self) -> None:
+        if self._dlg_expandido is not None and shiboken6.isValid(self._dlg_expandido):
+            self._dlg_expandido.atualizar_conteudo(
+                resumo_texto=self.lbl_resumo_aptos.text(),
+                df_relatorio=self._df_relatorio,
+                df_aptos=self._df_aptos,
+                df_nao_aptos=self._df_nao_aptos,
+                pasta_pdf=self._obter_pasta_pdf(),
+            )
+
     def _renderizar_tabela(self) -> None:
-        self.tabela.setRowCount(0)
-        pasta_pdf = (
-            obter_pasta_saida_curso(self._pasta_curso) / "certificados_pdf"
-            if self._pasta_curso is not None
-            else None
+        self.painel_tabela.definir_dados(
+            df_relatorio=self._df_relatorio,
+            df_aptos=self._df_aptos,
+            df_nao_aptos=self._df_nao_aptos,
+            pasta_pdf=self._obter_pasta_pdf(),
         )
+        self._sincronizar_dialog_expandido()
 
-        if self._df_relatorio is not None:
-            idx_f = self.cmb_filtro.currentIndex()
-            if idx_f == 0:
-                df = self._df_aptos
-            elif idx_f == 1:
-                df = self._df_nao_aptos
-            else:
-                df = self._df_relatorio
-
-            negrito = QFont()
-            negrito.setBold(True)
-
-            for _, row_s in df.iterrows():
-                r = self.tabela.rowCount()
-                self.tabela.insertRow(r)
-                nome = str(row_s.get("Nome", "")).strip()
-                apto = str(row_s.get("Apto por CH", "")).strip()
-                eh_apto = apto.upper() == "APTO"
-                vals = [
-                    nome,
-                    str(row_s.get("UORG", "") if pd.notna(row_s.get("UORG")) else ""),
-                    str(row_s.get("Email", "") if pd.notna(row_s.get("Email")) else ""),
-                    str(row_s.get("Presenças", "") if pd.notna(row_s.get("Presenças")) else ""),
-                    str(row_s.get("CH Total", "") if pd.notna(row_s.get("CH Total")) else ""),
-                    apto,
-                ]
-                for c_idx, txt in enumerate(vals):
-                    it = QTableWidgetItem(txt)
-                    if c_idx >= 3:
-                        it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    if c_idx == 5:
-                        it.setFont(negrito)
-                        if eh_apto:
-                            it.setForeground(QColor("#168821"))
-                            it.setBackground(QColor("#E8F5E9"))
-                        else:
-                            it.setForeground(QColor("#C62828"))
-                            it.setBackground(QColor("#FFEBEE"))
-                    self.tabela.setItem(r, c_idx, it)
-
-                caminho_ind = (
-                    localizar_certificado_pdf(pasta_pdf, nome)
-                    if eh_apto and pasta_pdf is not None and nome
-                    else None
-                )
-                tem_pdf = caminho_ind is not None and existe_com_fallback(caminho_ind)
-
-                item_nome = self.tabela.item(r, 0)
-                if item_nome is not None:
-                    item_nome.setData(Qt.ItemDataRole.UserRole, str(caminho_ind) if tem_pdf else "")
-
-                if tem_pdf and caminho_ind is not None:
-                    acoes_wrap = criar_botoes_acao_tabela(
-                        [
-                            (
-                                "Ver",
-                                lambda _chk=False, p=caminho_ind: self._visualizar_certificado_individual(p),
-                                "TablePrimaryButton",
-                                f"Abrir certificado PDF de {nome}",
-                            ),
-                            (
-                                "Baixar...",
-                                lambda _chk=False, p=caminho_ind: self._baixar_certificado_individual(p),
-                                "TableSecondaryButton",
-                                f"Salvar cópia do certificado de {nome}",
-                            ),
-                        ]
-                    )
-                    self.tabela.setCellWidget(r, 6, acoes_wrap)
-                else:
-                    it_cert = QTableWidgetItem("Pendente" if eh_apto else "—")
-                    it_cert.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    it_cert.setForeground(QColor("#64748B" if eh_apto else "#94A3B8"))
-                    self.tabela.setItem(r, 6, it_cert)
-
-        self._ajustar_tabela()
+    def _ao_expandir_visualizacao(self) -> None:
+        if self._df_relatorio is None:
+            return
+        dlg = _DialogCertificadosExpandido(
+            resumo_texto=self.lbl_resumo_aptos.text(),
+            df_relatorio=self._df_relatorio,
+            df_aptos=self._df_aptos,
+            df_nao_aptos=self._df_nao_aptos,
+            pasta_pdf=self._obter_pasta_pdf(),
+            estado_inicial=self.painel_tabela.obter_estado(),
+            parent=self,
+        )
+        dlg.painel.visualizar_solicitado.connect(
+            lambda p: self._visualizar_certificado_individual(p, parent_widget=dlg)
+        )
+        dlg.painel.baixar_solicitado.connect(
+            lambda p: self._baixar_certificado_individual(p, parent_widget=dlg)
+        )
+        self._dlg_expandido = dlg
+        dlg.showMaximized()
+        try:
+            dlg.exec()
+        finally:
+            if shiboken6.isValid(dlg):
+                self.painel_tabela.aplicar_estado(dlg.painel.obter_estado())
+            self._dlg_expandido = None
 
     def _ao_duplo_clique_linha(self, row: int, _col: int) -> None:
-        item_nome = self.tabela.item(row, 0)
-        if item_nome is None:
-            return
-        caminho_str = str(item_nome.data(Qt.ItemDataRole.UserRole) or "").strip()
-        if caminho_str:
-            self._visualizar_certificado_individual(Path(caminho_str))
+        self.painel_tabela._ao_duplo_clique_linha(row, _col)
 
-    def _visualizar_certificado_individual(self, caminho_pdf: Path) -> None:
-        self._abrir(caminho_pdf)
+    def _visualizar_certificado_individual(self, caminho_pdf: Path, parent_widget: Optional[QWidget] = None) -> None:
+        self._abrir(caminho_pdf, parent_widget=parent_widget)
 
-    def _baixar_certificado_individual(self, caminho_pdf: Path) -> None:
-        self._salvar(caminho_pdf, "Arquivo PDF (*.pdf)")
+    def _baixar_certificado_individual(self, caminho_pdf: Path, parent_widget: Optional[QWidget] = None) -> None:
+        self._salvar(caminho_pdf, "Arquivo PDF (*.pdf)", parent_widget=parent_widget)
 
-    def _abrir(self, caminho: Optional[Path]) -> None:
+    def _abrir(self, caminho: Optional[Path], parent_widget: Optional[QWidget] = None) -> None:
         if caminho is not None:
-            abrir_no_sistema(self, caminho)
+            abrir_no_sistema(parent_widget or self, caminho)
 
-    def _salvar(self, caminho: Optional[Path], filtro: str) -> None:
+    def _salvar(self, caminho: Optional[Path], filtro: str, parent_widget: Optional[QWidget] = None) -> None:
         if caminho is not None:
-            salvar_copia_como(self, caminho, filtro)
+            salvar_copia_como(parent_widget or self, caminho, filtro)
 
     def atualizar_diagnostico(self, relatorio: Optional[RelatorioDiagnosticoAmbiente]) -> None:
         if relatorio is None:

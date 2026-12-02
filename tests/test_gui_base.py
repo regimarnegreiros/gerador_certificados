@@ -1700,6 +1700,82 @@ class TestGuiBase(unittest.TestCase):
 
         janela.close()
 
+    def test_tab_certificados_expandir_visualizacao_e_busca(self):
+        from core.app_paths import obter_pasta_saida_curso
+        from core.cursos_repo import criar_curso
+        from gui.tabs.tab_certificados import TabCertificadosWidget, _DialogCertificadosExpandido
+
+        raiz = self.temp_dir / "dados_certs_expandido"
+        pasta_curso, cfg = criar_curso("Curso Certificados Ampliado", raiz=raiz)
+        pasta_saida = obter_pasta_saida_curso(pasta_curso)
+        pasta_rel = pasta_saida / "relatorio_presencas"
+        pasta_pdf = pasta_saida / "certificados_pdf"
+        pasta_rel.mkdir(parents=True, exist_ok=True)
+        pasta_pdf.mkdir(parents=True, exist_ok=True)
+
+        nomes = [f"Servidor Teste {i:02d}" for i in range(1, 13)]
+        emails = [f"servidor{i:02d}@anm.gov.br" for i in range(1, 13)]
+        aptos = ["APTO" if i <= 9 else "NÃO APTO" for i in range(1, 13)]
+        df_rel = pd.DataFrame({
+            "Nome": nomes,
+            "UORG": ["SGP" if i % 2 == 0 else "DIF" for i in range(1, 13)],
+            "Email": emails,
+            "Presenças": ["3 de 3" if i <= 9 else "1 de 3" for i in range(1, 13)],
+            "CH Total": ["12h 00m 00s" if i <= 9 else "04h 00m 00s" for i in range(1, 13)],
+            "Apto por CH": aptos,
+        })
+        df_rel.to_excel(pasta_rel / "relatorio.xlsx", index=False)
+        (pasta_pdf / "CERT_SERVIDOR_TESTE_01.pdf").write_text("pdf", encoding="utf-8")
+
+        tab = TabCertificadosWidget(executar_worker_fn=lambda *a, **k: None, raiz_dados=raiz)
+        self.assertFalse(tab.btn_expandir.isEnabled())
+        tab.carregar_curso(pasta_curso, cfg)
+        self.assertTrue(tab.btn_expandir.isEnabled())
+        self.assertEqual(tab.cmb_filtro.currentIndex(), 0)
+        self.assertEqual(tab.tabela.rowCount(), 9)
+        self.assertEqual(tab.lbl_contagem.text(), "(9 de 12 exibidos)")
+
+        # Aplica filtro "Todos" e busca específica antes de expandir
+        tab.cmb_filtro.setCurrentIndex(2)
+        self.assertEqual(tab.tabela.rowCount(), 12)
+        self.assertEqual(tab.lbl_contagem.text(), "(12 participante(s))")
+        tab.txt_busca.setText("Teste 01")
+        self.assertEqual(tab.tabela.rowCount(), 1)
+        self.assertEqual(tab.lbl_contagem.text(), "(1 de 12 exibidos)")
+
+        import gui.tabs.tab_certificados as tab_cert_mod
+
+        def _fake_exec_exp(dlg_self):
+            self.assertEqual(dlg_self.painel.cmb_filtro.currentIndex(), 2)
+            self.assertEqual(dlg_self.painel.txt_busca.text(), "Teste 01")
+            self.assertEqual(dlg_self.painel.tabela.rowCount(), 1)
+            acoes = dlg_self.painel.tabela.cellWidget(0, 6)
+            self.assertIsNotNone(acoes)
+            with patch.object(tab_cert_mod, "abrir_no_sistema") as mock_abrir, \
+                 patch.object(tab_cert_mod, "salvar_copia_como") as mock_salvar:
+                acoes.botoes[0].click()
+                acoes.botoes[1].click()
+                mock_abrir.assert_called_once()
+                self.assertIs(mock_abrir.call_args[0][0], dlg_self)
+                self.assertIn("CERT_SERVIDOR_TESTE_01.pdf", str(mock_abrir.call_args[0][1]))
+                mock_salvar.assert_called_once()
+                self.assertIs(mock_salvar.call_args[0][0], dlg_self)
+                self.assertIn("CERT_SERVIDOR_TESTE_01.pdf", str(mock_salvar.call_args[0][1]))
+            # Altera filtro/busca no diálogo expandido e confirma sincronização ao fechar
+            dlg_self.painel.cmb_filtro.setCurrentIndex(1)
+            dlg_self.painel.txt_busca.setText("")
+            return 1
+
+        with patch.object(_DialogCertificadosExpandido, "exec", _fake_exec_exp):
+            tab.btn_expandir.click()
+
+        self.assertEqual(tab.cmb_filtro.currentIndex(), 1)
+        self.assertEqual(tab.txt_busca.text(), "")
+        self.assertEqual(tab.tabela.rowCount(), 3)
+        self.assertEqual(tab.lbl_contagem.text(), "(3 de 12 exibidos)")
+        self.assertIsNone(tab._dlg_expandido)
+        tab.close()
+
 
 if __name__ == "__main__":
     unittest.main()
