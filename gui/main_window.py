@@ -39,6 +39,8 @@ from core.cursos_repo import (
     obter_curso,
     obter_status_recursos_globais,
     salvar_curso,
+    verificar_desatualizacao_certificados,
+    verificar_desatualizacao_relatorio,
 )
 from gui.tabs.tab_arquivos import TabArquivosWidget
 from gui.tabs.tab_certificados import TabCertificadosWidget
@@ -329,6 +331,8 @@ class MainWindow(QMainWindow):
         self.tab_relatorio.avancar_solicitado.connect(lambda: self.tabs.setCurrentIndex(3))
 
         self.tab_certificados = TabCertificadosWidget(self._executar_worker, self.raiz_dados)
+        self.tab_certificados.curso_atualizado.connect(self._ao_curso_modificado_na_aba)
+        self.tab_certificados.ir_para_relatorio_solicitado.connect(lambda: self.tabs.setCurrentIndex(2))
         self.tab_certificados.certificados_atualizados.connect(self._ao_certificados_atualizados)
         self.tab_certificados.log_solicitado.connect(self.log_panel.registrar_log)
         self.tab_certificados.avancar_solicitado.connect(lambda: self.tabs.setCurrentIndex(4))
@@ -375,6 +379,7 @@ class MainWindow(QMainWindow):
             if self.curso_atual_pasta is not None:
                 self.tab_relatorio.atualizar_visao_relatorio()
                 self.tab_certificados.atualizar_dados()
+                self._atualizar_cabecalho_curso()
             self.log_panel.registrar_log("sucesso", f"Lista global de servidores atualizada: {Path(caminhos[0]).name}")
         except Exception as exc:
             QMessageBox.warning(self, "Erro ao importar servidores", str(exc))
@@ -388,6 +393,7 @@ class MainWindow(QMainWindow):
             if self.curso_atual_pasta is not None:
                 self.tab_relatorio.atualizar_visao_relatorio()
                 self.tab_certificados.atualizar_dados()
+                self._atualizar_cabecalho_curso()
             self.log_panel.registrar_log("sucesso", f"Modelo global de certificado atualizado: {Path(caminhos[0]).name}")
         except Exception as exc:
             QMessageBox.warning(self, "Erro ao importar modelo", str(exc))
@@ -500,6 +506,13 @@ class MainWindow(QMainWindow):
         elif anterior == 4 and novo_idx != 4:
             self._salvar_tab_emails_se_pendente(exibir_alerta_erro=False)
         self._aba_anterior_idx = novo_idx
+        if self.curso_atual_pasta is not None:
+            if novo_idx == 2:
+                self.tab_relatorio.atualizar_visao_relatorio()
+                self._atualizar_cabecalho_curso()
+            elif novo_idx == 3:
+                self.tab_certificados.atualizar_dados()
+                self._atualizar_cabecalho_curso()
         if novo_idx in (3, 4):
             self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
 
@@ -850,9 +863,27 @@ class MainWindow(QMainWindow):
                 if c.get("qtd_certificados", 0) > 0:
                     badge_txt = "Certificados OK"
                     nivel = "OK"
+                    if self.curso_atual_pasta is not None:
+                        st_cert = verificar_desatualizacao_certificados(
+                            self.curso_atual_pasta,
+                            config=cfg,
+                            raiz=self.raiz_dados,
+                        )
+                        if st_cert["desatualizado"]:
+                            badge_txt = "Certificados desatualizados"
+                            nivel = "AVISO"
                 elif c.get("tem_relatorio"):
                     badge_txt = "Relatório OK"
                     nivel = "OK"
+                    if self.curso_atual_pasta is not None:
+                        st_rel = verificar_desatualizacao_relatorio(
+                            self.curso_atual_pasta,
+                            config=cfg,
+                            raiz=self.raiz_dados,
+                        )
+                        if st_rel["desatualizado"]:
+                            badge_txt = "Relatório desatualizado"
+                            nivel = "AVISO"
                 elif c.get("qtd_presencas", 0) > 0:
                     badge_txt = f"{c['qtd_presencas']} lista(s)"
                     nivel = "INFO"

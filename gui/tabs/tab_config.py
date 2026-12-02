@@ -20,10 +20,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.app_paths import obter_caminho_curso_json
+from core.caminhos import existe_com_fallback
 from core.config import (
     ConfigValidationError,
     CursoConfig,
     DEFAULT_LOCAL_EMISSAO,
+    carregar_curso_json,
     corrigir_data_automatica,
     email_parece_valido,
     normalizar_data_flexivel,
@@ -601,6 +604,12 @@ class TabConfigWidget(QWidget):
             if exibir_alerta_erro:
                 QMessageBox.warning(self, "Configurações inválidas", "\n".join(exc.errors))
             return False
+
+        caminho_json = obter_caminho_curso_json(self._pasta_curso)
+        if existe_com_fallback(caminho_json):
+            cfg_disco = carregar_curso_json(caminho_json)
+            candidato.assinatura_relatorio = cfg_disco.assinatura_relatorio
+            candidato.assinatura_certificados = cfg_disco.assinatura_certificados
 
         salvar_curso(self._pasta_curso, candidato)
         self.carregar_curso(self._pasta_curso, candidato)

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QTableView,
     QTableWidget,
+    QVBoxLayout,
     QWidget,
 )
 import shiboken6
@@ -486,6 +487,20 @@ QPushButton#SuccessSolidButton:hover {{
     background-color: #13701C;
     border-color: #13701C;
 }}
+QPushButton#WarningPrimaryButton {{
+    background-color: {COR_AMBAR_ANM};
+    border: 1px solid #B45309;
+    color: #FFFFFF;
+}}
+QPushButton#WarningPrimaryButton:hover {{
+    background-color: #B45309;
+    border-color: #92400E;
+}}
+QPushButton#WarningPrimaryButton:disabled {{
+    background-color: #CBD5E1;
+    border-color: #CBD5E1;
+    color: #64748B;
+}}
 QPushButton#SuccessSolidButton:disabled {{
     background-color: #CBD5E1;
     border-color: #CBD5E1;
@@ -732,6 +747,25 @@ QFrame#BannerDiagnostico[nivel="AVISO"] {{
 QFrame#BannerDiagnostico[nivel="ERRO"] {{
     background-color: {COR_ERRO_FUNDO};
     border: 1px solid #FC8181;
+}}
+QFrame#BannerDesatualizado {{
+    background-color: {COR_AVISO_FUNDO};
+    border: 1px solid #F6AD55;
+    border-left: 4px solid {COR_AMBAR_ANM};
+    border-radius: 6px;
+}}
+QLabel#BannerDesatualizadoTitulo {{
+    color: {COR_AVISO};
+    font-weight: 700;
+    font-size: 9.5pt;
+    background: transparent;
+    border: none;
+}}
+QLabel#BannerDesatualizadoMsg {{
+    color: {COR_TEXTO};
+    font-size: 9pt;
+    background: transparent;
+    border: none;
 }}
 
 QFrame#DiagItemCard {{
@@ -1313,3 +1347,62 @@ class ControladorBotaoSalvar(QObject):
                 self.label_status.setProperty("estado", "limpo")
                 self.label_status.setVisible(False)
             repolish_widget(self.label_status)
+
+
+class BannerAvisoDesatualizadoWidget(QFrame):
+    """Faixa âmbar de alerta quando alterações anteriores exigem nova geração."""
+
+    solicitar_acao = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("BannerDesatualizado")
+        self.setVisible(False)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(12)
+
+        col_txt = QVBoxLayout()
+        col_txt.setSpacing(2)
+
+        self.lbl_titulo = QLabel("")
+        self.lbl_titulo.setObjectName("BannerDesatualizadoTitulo")
+        self.lbl_titulo.setWordWrap(True)
+
+        self.lbl_mensagem = QLabel("")
+        self.lbl_mensagem.setObjectName("BannerDesatualizadoMsg")
+        self.lbl_mensagem.setWordWrap(True)
+
+        col_txt.addWidget(self.lbl_titulo)
+        col_txt.addWidget(self.lbl_mensagem)
+
+        self.btn_acao = QPushButton("")
+        self.btn_acao.setProperty("class", "Secondary")
+        self.btn_acao.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_acao.setVisible(False)
+        self.btn_acao.clicked.connect(self.solicitar_acao.emit)
+
+        layout.addLayout(col_txt, 1)
+        layout.addWidget(self.btn_acao, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def exibir_aviso(
+        self,
+        titulo: str,
+        mensagem: str,
+        texto_acao: str = "",
+    ) -> None:
+        """Exibe a faixa com título, detalhamento das alterações e botão opcional."""
+        self.lbl_titulo.setText(f"⚠ {titulo}")
+        self.lbl_mensagem.setText(mensagem)
+        tem_btn = bool(str(texto_acao or "").strip())
+        self.btn_acao.setText(texto_acao)
+        self.btn_acao.setVisible(tem_btn)
+        self.setVisible(True)
+
+    def ocultar(self) -> None:
+        """Oculta a faixa quando os artefatos estiverem sincronizados."""
+        self.setVisible(False)
+        self.lbl_titulo.setText("")
+        self.lbl_mensagem.setText("")
+        self.btn_acao.setVisible(False)

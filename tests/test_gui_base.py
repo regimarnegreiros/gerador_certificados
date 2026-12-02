@@ -1940,6 +1940,244 @@ class TestGuiBase(unittest.TestCase):
         self.assertEqual(em_tab.cmb_participante_teste.currentIndex(), 1)
         janela.close()
 
+    def test_deteccao_alteracoes_etapas_anteriores_abas_3_e_4(self):
+        from pypdf import PdfWriter
+        from pptx import Presentation
+        from pptx.util import Inches
+        import core.certificados as cert_mod
+        import core.diagnostico as diag_mod
+        from core.cursos_repo import obter_curso
+
+        raiz = self.temp_dir / "raiz_stale"
+        staging = self.temp_dir / "staging_stale"
+        staging.mkdir()
+
+        arq_serv = staging / "servidores.xlsx"
+        pd.DataFrame({
+            "NOME SERVIDOR": ["ALICE SILVA", "BRUNO SOUZA"],
+            "UORG": ["SGP", "DITEC"],
+            "EMAIL": ["alice@anm.gov.br", "bruno@anm.gov.br"],
+        }).to_excel(arq_serv, index=False)
+
+        arq_modelo = staging / "modelo_v1.pptx"
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        slide.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1)).text_frame.text = "V1 <<NOME>> <<CURSO>>"
+        prs.save(arq_modelo)
+
+        arq_conv = staging / "convocados.csv"
+        arq_conv.write_text(
+            "Relatório\nData\nNome\n"
+            "ALICE SILVA <alice@anm.gov.br>\n"
+            "BRUNO SOUZA <bruno@anm.gov.br>\n",
+            encoding="utf-8",
+        )
+        arq_d1 = staging / "dia_1.csv"
+        arq_d1.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/10/26, 8:00:00 AM\n"
+            "Hora de término\t8/10/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\n"
+            "Nome\tEmail\tDuração da Reunião\n"
+            "Alice Silva\talice@anm.gov.br\t4h 0m 0s\n"
+            "Bruno Souza\tbruno@anm.gov.br\t4h 0m 0s\n",
+            encoding="utf-16",
+        )
+        arq_d2 = staging / "dia_2.csv"
+        arq_d2.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/11/26, 8:00:00 AM\n"
+            "Hora de término\t8/11/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\n"
+            "Nome\tEmail\tDuração da Reunião\n"
+            "Alice Silva\talice@anm.gov.br\t4h 0m 0s\n",
+            encoding="utf-16",
+        )
+
+        def _fake_gerar_pdf_pessoa(linha, **kwargs):
+            out = Path(kwargs["pasta_pdf"]) / f"CERT_{cert_mod.nome_seguro_arquivo(linha['Nome'])}.pdf"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            wr = PdfWriter()
+            wr.add_blank_page(width=200, height=140)
+            with open(out, "wb") as fp:
+                wr.write(fp)
+            return out
+
+        def _mock_exec_certificados(janela_ref):
+            fake_ppt = MagicMock()
+            fake_pres = MagicMock()
+            fake_pres.Slides.Count = 1
+
+            def _fake_save_as(caminho_dest, _fmt=24):
+                p = Presentation()
+                p.slides.add_slide(p.slide_layouts[6])
+                p.save(caminho_dest)
+
+            fake_pres.SaveAs.side_effect = _fake_save_as
+            fake_ppt.Presentations.Open.return_value = fake_pres
+            ok_ppt = diag_mod.StatusItemDiagnostico("powerpoint", "Microsoft PowerPoint", "OK", "Pronto.")
+            ok_rec = diag_mod.StatusItemDiagnostico("recursos", "Arquivos e Permissões", "OK", "Pronto.")
+            with patch.object(cert_mod.win32, "Dispatch", return_value=fake_ppt), \
+                 patch.object(cert_mod, "gerar_pdf_pessoa", side_effect=_fake_gerar_pdf_pessoa), \
+                 patch("gui.tabs.tab_certificados.verificar_powerpoint", return_value=ok_ppt), \
+                 patch("gui.tabs.tab_certificados.verificar_recursos_sistema", return_value=ok_rec):
+                janela_ref.tab_certificados.acao_executar()
+                self._aguardar_worker(janela_ref)
+
+        janela = MainWindow(raiz_dados=raiz)
+        janela._ao_definir_servidores_global([str(arq_serv)])
+        janela._ao_definir_modelo_global([str(arq_modelo)])
+        id_curso = janela.acao_novo_curso("Curso Rastreamento")
+        janela.tab_arquivos._ao_importar_convidados([str(arq_conv)])
+        janela.tab_arquivos._ao_importar_presencas([str(arq_d1), str(arq_d2)])
+
+        # 1. Gera relatório e certificados: ambas as abas devem estar limpas
+        janela.tab_relatorio.acao_gerar_relatorio()
+        self._aguardar_worker(janela)
+        self.assertTrue(janela.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertEqual(janela.tab_relatorio.btn_gerar.objectName(), "PrimaryButton")
+
+        _mock_exec_certificados(janela)
+        self.assertTrue(janela.tab_certificados.banner_desatualizado.isHidden())
+        self.assertEqual(janela.tab_certificados.btn_executar.objectName(), "PrimaryButton")
+        self.assertEqual(janela.tab_certificados.btn_executar.text(), "Gerar Certificados")
+        self.assertEqual(janela.lbl_curso_status_badge.text(), "Certificados OK")
+        self.assertEqual(janela.lbl_curso_status_badge.property("nivel"), "OK")
+
+        _, cfg_ok = obter_curso(id_curso, raiz=raiz)
+        self.assertTrue(cfg_ok.assinatura_relatorio.startswith("v1|"))
+        self.assertTrue(cfg_ok.assinatura_certificados.startswith("v1|"))
+
+        # 2. Alterar mensagem de e-mail na Aba 5 NÃO invalida Aba 3 nem Aba 4
+        janela.tab_emails.txt_assunto_email.setText("Novo Assunto - {CURSO}")
+        janela.tab_emails.salvar_mensagem_email()
+        self.assertTrue(janela.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertTrue(janela.tab_certificados.banner_desatualizado.isHidden())
+
+        # 3. Alterar modelo global (.pptx) alerta SOMENTE Aba 4 (Aba 3 permanece limpa)
+        arq_modelo_v2 = staging / "modelo_v2.pptx"
+        prs2 = Presentation()
+        s2 = prs2.slides.add_slide(prs2.slide_layouts[6])
+        s2.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1)).text_frame.text = "V2 <<NOME>> <<CURSO>>"
+        prs2.save(arq_modelo_v2)
+
+        janela._ao_definir_modelo_global([str(arq_modelo_v2)])
+        self.assertTrue(janela.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertFalse(janela.tab_certificados.banner_desatualizado.isHidden())
+        self.assertIn("modelo", janela.tab_certificados.banner_desatualizado.lbl_mensagem.text().lower())
+        self.assertTrue(janela.tab_certificados.banner_desatualizado.btn_acao.isHidden())
+        self.assertEqual(janela.tab_certificados.btn_executar.objectName(), "WarningPrimaryButton")
+        self.assertEqual(janela.tab_certificados.btn_executar.text(), "Gerar Certificados Novamente")
+        self.assertEqual(janela.lbl_curso_status_badge.text(), "Certificados desatualizados")
+        self.assertEqual(janela.lbl_curso_status_badge.property("nivel"), "AVISO")
+
+        # Regerar certificados limpa o aviso da Aba 4
+        _mock_exec_certificados(janela)
+        self.assertTrue(janela.tab_certificados.banner_desatualizado.isHidden())
+        self.assertEqual(janela.tab_certificados.btn_executar.objectName(), "PrimaryButton")
+
+        # 4. Aplicar justificativa na Aba 3 regera planilha -> Aba 3 limpa e Aba 4 detecta relatório alterado
+        from gui.tabs.tab_relatorio import _DialogJustificativa
+
+        def _fake_exec_just(dlg_self):
+            dlg_self.txt_motivo.setText("Falta abonada")
+            dlg_self._ao_confirmar()
+            return dlg_self.result()
+
+        with patch.object(_DialogJustificativa, "exec", _fake_exec_just):
+            janela.tab_relatorio.tabela_matriz.setCurrentCell(1, 3)
+            janela.tab_relatorio._ao_clicar_justificar()
+            self._aguardar_worker(janela)
+
+        self.assertTrue(janela.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertFalse(janela.tab_certificados.banner_desatualizado.isHidden())
+        self.assertIn("relatório", janela.tab_certificados.banner_desatualizado.lbl_mensagem.text().lower())
+        _mock_exec_certificados(janela)
+        self.assertTrue(janela.tab_certificados.banner_desatualizado.isHidden())
+
+        # 5. Alterar dados/critérios na Aba 2 alerta Aba 3 e Aba 4 (com atalho para Aba 3 na Aba 4)
+        janela.tabs.setCurrentIndex(1)
+        janela.tab_config.spin_custo_total.setValue(4500.0)
+        janela.tab_config.txt_local_emissao.setText("Rio de Janeiro — RJ")
+        janela.tab_config.salvar_configuracoes()
+
+        self.assertFalse(janela.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertIn("aba 2", janela.tab_relatorio.banner_desatualizado.lbl_mensagem.text().lower())
+        self.assertEqual(janela.tab_relatorio.btn_gerar.objectName(), "WarningPrimaryButton")
+
+        self.assertFalse(janela.tab_certificados.banner_desatualizado.isHidden())
+        self.assertFalse(janela.tab_certificados.banner_desatualizado.btn_acao.isHidden())
+        self.assertIn("aba 3", janela.tab_certificados.banner_desatualizado.lbl_mensagem.text().lower())
+        janela.tabs.setCurrentIndex(3)
+        janela.tab_certificados.banner_desatualizado.btn_acao.click()
+        self.assertEqual(janela.tabs.currentIndex(), 2)
+
+        # Regerar Aba 3 limpa Aba 3, mas Aba 4 continua alertando que certificados ainda precisam ser regerados
+        janela.tab_relatorio.acao_gerar_relatorio()
+        self._aguardar_worker(janela)
+        self.assertTrue(janela.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertFalse(janela.tab_certificados.banner_desatualizado.isHidden())
+        self.assertTrue(janela.tab_certificados.banner_desatualizado.btn_acao.isHidden())
+
+        _mock_exec_certificados(janela)
+        self.assertTrue(janela.tab_certificados.banner_desatualizado.isHidden())
+
+        # 6. Alterar horário na Aba 1 ou servidores globais persiste alerta mesmo ao reabrir a janela
+        janela.tab_arquivos.tabela_encontros.cellWidget(0, 4).setText("08:30")
+        janela.tab_arquivos.tabela_encontros.cellWidget(0, 5).setText("12:30")
+        arq_enc_0 = janela.tab_arquivos.tabela_encontros.item(0, 1).text()
+        janela.tab_arquivos._ao_editar_widget_horario(arq_enc_0, 4)
+        self.assertFalse(janela.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertFalse(janela.tab_certificados.banner_desatualizado.isHidden())
+        janela.close()
+
+        # Simula reabertura do sistema: alertas permanecem ativos para Aba 3 e Aba 4
+        janela_reaberta = MainWindow(raiz_dados=raiz)
+        self.assertFalse(janela_reaberta.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertFalse(janela_reaberta.tab_certificados.banner_desatualizado.isHidden())
+
+        janela_reaberta.tab_relatorio.acao_gerar_relatorio()
+        self._aguardar_worker(janela_reaberta)
+        _mock_exec_certificados(janela_reaberta)
+        self.assertTrue(janela_reaberta.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertTrue(janela_reaberta.tab_certificados.banner_desatualizado.isHidden())
+
+        # Substituir lista de convidados na Aba 1 invalida relatório e certificados
+        arq_conv_v2 = staging / "convocados_v2.csv"
+        arq_conv_v2.write_text(
+            "Relatório\nData\nNome\n"
+            "ALICE SILVA <alice@anm.gov.br>\n"
+            "BRUNO SOUZA <bruno@anm.gov.br>\n"
+            "CARLA DIAS <carla@anm.gov.br>\n",
+            encoding="utf-8",
+        )
+        janela_reaberta.tab_arquivos._ao_importar_convidados([str(arq_conv_v2)])
+        self.assertFalse(janela_reaberta.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertFalse(janela_reaberta.tab_certificados.banner_desatualizado.isHidden())
+
+        janela_reaberta.tab_relatorio.acao_gerar_relatorio()
+        self._aguardar_worker(janela_reaberta)
+        _mock_exec_certificados(janela_reaberta)
+        self.assertTrue(janela_reaberta.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertTrue(janela_reaberta.tab_certificados.banner_desatualizado.isHidden())
+
+        # Alterar servidores globais invalida relatório (Aba 3) e certificados (Aba 4)
+        arq_serv_v2 = staging / "servidores_v2.xlsx"
+        pd.DataFrame({
+            "NOME SERVIDOR": ["ALICE SILVA", "BRUNO SOUZA"],
+            "UORG": ["SGP-NOVO", "DITEC"],
+            "EMAIL": ["alice@anm.gov.br", "bruno@anm.gov.br"],
+        }).to_excel(arq_serv_v2, index=False)
+        janela_reaberta._ao_definir_servidores_global([str(arq_serv_v2)])
+        self.assertFalse(janela_reaberta.tab_relatorio.banner_desatualizado.isHidden())
+        self.assertIn("servidores", janela_reaberta.tab_relatorio.banner_desatualizado.lbl_mensagem.text().lower())
+        self.assertFalse(janela_reaberta.tab_certificados.banner_desatualizado.isHidden())
+        janela_reaberta.close()
+
 
 if __name__ == "__main__":
     unittest.main()

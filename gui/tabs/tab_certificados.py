@@ -41,6 +41,7 @@ from core.certificados import (
     juntar_certificados_pdf,
 )
 from core.config import ConfigValidationError, CursoConfig, obter_configuracao
+from core.cursos_repo import registrar_geracao_certificados, verificar_desatualizacao_certificados
 from core.diagnostico import (
     RelatorioDiagnosticoAmbiente,
     verificar_powerpoint,
@@ -49,7 +50,13 @@ from core.diagnostico import (
 from core.emails import localizar_certificado_pdf
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import TabelaResponsiva, ajustar_colunas_tabela, criar_botoes_acao_tabela, repolish_widget
+from gui.theme import (
+    BannerAvisoDesatualizadoWidget,
+    TabelaResponsiva,
+    ajustar_colunas_tabela,
+    criar_botoes_acao_tabela,
+    repolish_widget,
+)
 from gui.widgets.diagnostico_dialog import BannerDiagnosticoWidget, exibir_bloqueios_se_houver
 from gui.workers import BaseTaskWorker
 
@@ -386,6 +393,8 @@ class TabCertificadosWidget(QWidget):
     """Aba 4: Emissão unificada e visualização/download de certificados individuais e consolidados."""
 
     certificados_atualizados = Signal()
+    curso_atualizado = Signal(object)
+    ir_para_relatorio_solicitado = Signal()
     log_solicitado = Signal(str, str)
     avancar_solicitado = Signal()
     solicitar_teste_ambiente = Signal(bool)
@@ -414,6 +423,10 @@ class TabCertificadosWidget(QWidget):
         self.banner_diagnostico.solicitar_acao.connect(self.solicitar_teste_ambiente.emit)
         self.banner_diagnostico.solicitar_detalhes.connect(self.solicitar_diagnostico_ambiente.emit)
         layout.addWidget(self.banner_diagnostico)
+
+        self.banner_desatualizado = BannerAvisoDesatualizadoWidget(self)
+        self.banner_desatualizado.solicitar_acao.connect(self.ir_para_relatorio_solicitado.emit)
+        layout.addWidget(self.banner_desatualizado)
 
         # Card 1: Geração unificada (individuais + PPTX único + PDF único)
         card_op = QFrame()
@@ -581,6 +594,37 @@ class TabCertificadosWidget(QWidget):
         self.chip_ppt_junto.setProperty("nivel", "OK" if tem_ppt_junto else "PENDENTE")
         repolish_widget(self.chip_ppt_junto)
 
+        status_desat = verificar_desatualizacao_certificados(
+            self._pasta_curso,
+            config=self._cfg,
+            raiz=self._raiz_dados,
+        )
+        desatualizado = bool(status_desat["tem_certificados"] and status_desat["desatualizado"])
+        self._aplicar_estilo_botao_executar(desatualizado=desatualizado)
+        if desatualizado:
+            if status_desat["relatorio_desatualizado"]:
+                titulo_aviso = "Etapas anteriores alteradas — regere o relatório (Aba 3) e os certificados"
+                texto_btn_banner = "Ir para Aba 3 (Relatório) →"
+            else:
+                titulo_aviso = "Certificados desatualizados — gere os certificados novamente"
+                texto_btn_banner = ""
+            self.banner_desatualizado.exibir_aviso(
+                titulo=titulo_aviso,
+                mensagem=status_desat["mensagem"],
+                texto_acao=texto_btn_banner,
+            )
+        else:
+            self.banner_desatualizado.ocultar()
+
+    def _aplicar_estilo_botao_executar(self, desatualizado: bool) -> None:
+        if desatualizado:
+            self.btn_executar.setObjectName("WarningPrimaryButton")
+            self.btn_executar.setText("Gerar Certificados Novamente")
+        else:
+            self.btn_executar.setObjectName("PrimaryButton")
+            self.btn_executar.setText("Gerar Certificados")
+        repolish_widget(self.btn_executar)
+
     def _obter_pasta_pdf(self) -> Optional[Path]:
         if self._pasta_curso is None:
             return None
@@ -718,6 +762,8 @@ class TabCertificadosWidget(QWidget):
         caminho_ppt_junto = pasta_juntos_ppt / obter_nome_arquivo_junto(nome_curso, pasta_juntos_ppt, ext_modelo)
         caminho_pdf_junto = pasta_juntos_pdf / obter_nome_arquivo_junto(nome_curso, pasta_juntos_pdf, ".pdf")
 
+        estado_exec = {"cancelado": False}
+
         def _tarefa_certificados(on_log=None, on_progress=None, cancel_event=None):
             esvaziar_pasta(pasta_juntos_pdf, (".pdf",))
             esvaziar_pasta(pasta_juntos_ppt, (".pptx", ".pptm"))
@@ -746,13 +792,29 @@ class TabCertificadosWidget(QWidget):
                     cancel_event=cancel_event,
                 )
 
+            estado_exec["cancelado"] = bool(cancel_event and cancel_event.is_set())
             return df_res
 
         worker = BaseTaskWorker(_tarefa_certificados, usar_com=True)
 
         def _fim_certs(_res):
+            if not estado_exec["cancelado"] and self._pasta_curso is not None:
+                pasta_sai = obter_pasta_saida_curso(self._pasta_curso)
+                tem_algo = bool(
+                    listar_arquivos_validos(pasta_sai / "certificados_pdf", (".pdf",))
+                    or localizar_primeiro_arquivo(pasta_sai / "certificados_juntos_pdf", (".pdf",))
+                    or localizar_primeiro_arquivo(pasta_sai / "certificados_juntos_ppt", (".pptx", ".pptm"))
+                )
+                if tem_algo:
+                    self._cfg = registrar_geracao_certificados(
+                        self._pasta_curso,
+                        self._cfg,
+                        raiz=self._raiz_dados,
+                    )
             self._atualizar_saidas_existentes()
             self._renderizar_tabela()
+            if not estado_exec["cancelado"] and self._cfg is not None:
+                self.curso_atualizado.emit(self._cfg)
             self.certificados_atualizados.emit()
 
         self._executar_worker(

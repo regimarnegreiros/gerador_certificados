@@ -35,8 +35,10 @@ from core.caminhos import esvaziar_pasta, reduzir_nome_curso_para_arquivo, sanit
 from core.config import ConfigValidationError, CursoConfig, obter_configuracao
 from core.cursos_repo import (
     calcular_tempo_sugerido_encontro,
+    registrar_geracao_relatorio,
     remover_justificativa,
     salvar_justificativa,
+    verificar_desatualizacao_relatorio,
 )
 from core.presenca import (
     carregar_matriz_presencas,
@@ -46,7 +48,7 @@ from core.presenca import (
 )
 from core.validator import ValidationError, validar_estrutura_curso
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import TabelaMatrizNomeCongelado, ajustar_colunas_tabela
+from gui.theme import BannerAvisoDesatualizadoWidget, TabelaMatrizNomeCongelado, ajustar_colunas_tabela, repolish_widget
 from gui.widgets.time_input import CampoDuracaoTimeEdit
 from gui.workers import BaseTaskWorker
 
@@ -607,6 +609,9 @@ class TabRelatorioWidget(QWidget):
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(8)
 
+        self.banner_desatualizado = BannerAvisoDesatualizadoWidget(self)
+        layout.addWidget(self.banner_desatualizado)
+
         # Card 1: Ações de geração e resumo
         card_top = QFrame()
         card_top.setProperty("class", "Card")
@@ -698,6 +703,8 @@ class TabRelatorioWidget(QWidget):
         self.btn_salvar_copia.setEnabled(tem_rel)
 
         if not tem_rel:
+            self.banner_desatualizado.ocultar()
+            self._aplicar_estilo_botao_gerar(desatualizado=False)
             self.lbl_resumo.setText("Nenhum relatório gerado ainda. Clique em 'Validar e Gerar Relatório de Presenças'.")
             self._matriz = {"titulos_encontros": [], "participantes": []}
             self._sincronizar_paineis_matriz(tem_relatorio=False)
@@ -715,8 +722,29 @@ class TabRelatorioWidget(QWidget):
         aptos = sum(1 for p in parts if str(p.get("apto_ch", "")).upper() == "APTO")
         nao_aptos = total - aptos
         qtd_just = len(self._cfg.justificativas) if self._cfg else 0
-        desatualizado = self._cfg is not None and len(titulos) != len(self._cfg.encontros)
-        aviso_desat = "  |  ⚠ Listas alteradas: gere o relatório novamente" if desatualizado else ""
+
+        status_desat = verificar_desatualizacao_relatorio(
+            self._pasta_curso,
+            config=self._cfg,
+            raiz=self._raiz_dados,
+            qtd_colunas_encontros_relatorio=len(titulos),
+        )
+        desatualizado = bool(status_desat["desatualizado"])
+        self._aplicar_estilo_botao_gerar(desatualizado=desatualizado)
+        if desatualizado:
+            self.banner_desatualizado.exibir_aviso(
+                titulo="Relatório desatualizado — gere o relatório novamente",
+                mensagem=status_desat["mensagem"],
+            )
+            listas_alteradas = self._cfg is not None and len(titulos) != len(self._cfg.encontros)
+            aviso_desat = (
+                "  |  ⚠ Listas alteradas: gere o relatório novamente"
+                if listas_alteradas
+                else "  |  ⚠ Etapas anteriores alteradas: gere o relatório novamente"
+            )
+        else:
+            self.banner_desatualizado.ocultar()
+            aviso_desat = ""
 
         self.lbl_resumo.setText(
             f"Arquivo: {self._caminho_relatorio.name}  |  "
@@ -724,6 +752,15 @@ class TabRelatorioWidget(QWidget):
             f"Justificativas aplicadas: {qtd_just}{aviso_desat}"
         )
         self._sincronizar_paineis_matriz(tem_relatorio=True)
+
+    def _aplicar_estilo_botao_gerar(self, desatualizado: bool) -> None:
+        if desatualizado:
+            self.btn_gerar.setObjectName("WarningPrimaryButton")
+            self.btn_gerar.setText("Gerar Relatório Novamente")
+        else:
+            self.btn_gerar.setObjectName("PrimaryButton")
+            self.btn_gerar.setText("Validar e Gerar Relatório de Presenças")
+        repolish_widget(self.btn_gerar)
 
     def _sincronizar_paineis_matriz(self, tem_relatorio: bool) -> None:
         self.painel_matriz.definir_matriz(self._matriz, tem_relatorio=tem_relatorio)
@@ -823,7 +860,15 @@ class TabRelatorioWidget(QWidget):
 
         def _ao_concluir(_df):
             _liberar_dlg()
+            if self._pasta_curso is not None:
+                self._cfg = registrar_geracao_relatorio(
+                    self._pasta_curso,
+                    self._cfg,
+                    raiz=self._raiz_dados,
+                )
             self.atualizar_visao_relatorio()
+            if self._cfg is not None:
+                self.curso_atualizado.emit(self._cfg)
             self.relatorio_atualizado.emit()
 
         self._executar_worker(

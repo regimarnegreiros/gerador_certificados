@@ -443,6 +443,8 @@ class CursoConfig:
     encontros: List[EncontroConfig] = field(default_factory=list)
     justificativas: List[JustificativaConfig] = field(default_factory=list)
     campos_editados_manualmente: List[str] = field(default_factory=list)
+    assinatura_relatorio: str = ""
+    assinatura_certificados: str = ""
     criado_em: str = ""
     atualizado_em: str = ""
 
@@ -475,6 +477,8 @@ class CursoConfig:
             encontros=[EncontroConfig.from_dict(e) for e in encontros_raw if isinstance(e, dict)],
             justificativas=[JustificativaConfig.from_dict(j) for j in justificativas_raw if isinstance(j, dict)],
             campos_editados_manualmente=[str(c).strip() for c in campos_manuais if str(c).strip()],
+            assinatura_relatorio=str(data.get("assinatura_relatorio", "")).strip(),
+            assinatura_certificados=str(data.get("assinatura_certificados", "")).strip(),
             criado_em=str(data.get("criado_em", "")).strip(),
             atualizado_em=str(data.get("atualizado_em", "")).strip(),
         )
