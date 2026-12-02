@@ -12,7 +12,6 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QComboBox,
     QDialog,
     QFormLayout,
     QFrame,
@@ -51,6 +50,7 @@ from core.diagnostico import RelatorioDiagnosticoAmbiente
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
 from gui.theme import (
+    ComboBoxSemScroll,
     ControladorBotaoSalvar,
     TabelaResponsiva,
     ajustar_colunas_tabela,
@@ -156,7 +156,7 @@ class _PainelTabelaEnvio(QWidget):
         self.txt_busca.setMinimumWidth(200)
         self.txt_busca.textChanged.connect(self._ao_alterar_filtro)
 
-        self.cmb_filtro = QComboBox()
+        self.cmb_filtro = ComboBoxSemScroll()
         self.cmb_filtro.setMinimumWidth(165)
         self.cmb_filtro.addItems(["Todos", "Prontos / Enviados", "Pendências / Falhas"])
         self.cmb_filtro.currentIndexChanged.connect(self._ao_alterar_filtro)
@@ -513,7 +513,7 @@ class TabEmailsWidget(QWidget):
 
         linha_tst = QHBoxLayout()
         linha_tst.setSpacing(8)
-        self.cmb_participante_teste = QComboBox()
+        self.cmb_participante_teste = ComboBoxSemScroll()
         self.cmb_participante_teste.setMinimumWidth(280)
         self.cmb_participante_teste.currentIndexChanged.connect(self._atualizar_estado_teste)
 

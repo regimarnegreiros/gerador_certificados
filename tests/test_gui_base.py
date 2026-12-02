@@ -1913,6 +1913,31 @@ class TestGuiBase(unittest.TestCase):
         self.assertEqual(em_tab.btn_salvar_email.text(), "Salvar Mensagem")
         self.assertEqual(em_tab.btn_salvar_email.objectName(), "SuccessOutlineButton")
         self.assertTrue(em_tab.lbl_feedback_salvar.isHidden())
+
+        # Em Conferência Prévia, roda do mouse NÃO altera o destinatário selecionado
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtTest import QTest
+
+        em_tab.cmb_participante_teste.addItem("Alice <alice@anm.gov.br>", {"nome": "Alice", "email": "alice@anm.gov.br"})
+        em_tab.cmb_participante_teste.addItem("Bruno <bruno@anm.gov.br>", {"nome": "Bruno", "email": "bruno@anm.gov.br"})
+        em_tab.cmb_participante_teste.setCurrentIndex(0)
+        em_tab.cmb_participante_teste.setFocus()
+        ev_wheel = QWheelEvent(
+            QPointF(10, 10),
+            QPointF(10, 10),
+            QPoint(0, -120),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        em_tab.cmb_participante_teste.wheelEvent(ev_wheel)
+        self.assertFalse(ev_wheel.isAccepted())
+        self.assertEqual(em_tab.cmb_participante_teste.currentIndex(), 0)
+        QTest.keyClick(em_tab.cmb_participante_teste, Qt.Key.Key_Down)
+        self.assertEqual(em_tab.cmb_participante_teste.currentIndex(), 1)
         janela.close()
 
 

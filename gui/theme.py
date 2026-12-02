@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QComboBox,
     QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
@@ -1156,6 +1157,10 @@ class SpinBoxSemScroll(SemScrollWheelMixin, QSpinBox):
 
 class DoubleSpinBoxSemScroll(SemScrollWheelMixin, QDoubleSpinBox):
     """QDoubleSpinBox exclusivo para digitação ou clique/tecla nas setas (sem scroll)."""
+
+
+class ComboBoxSemScroll(SemScrollWheelMixin, QComboBox):
+    """QComboBox que ignora rolagem do mouse para evitar troca acidental da seleção."""
 
 
 def repolish_widget(widget) -> None:
