@@ -8,17 +8,19 @@ from pathlib import Path
 import sys
 from typing import Dict, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDoubleSpinBox,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QTableView,
     QTableWidget,
     QWidget,
 )
@@ -543,6 +545,14 @@ QTableWidget, QTableView {{
     selection-color: {COR_AZUL_MARINHO};
     color: {COR_TEXTO};
 }}
+QTableView#FrozenTableColumn {{
+    border: none;
+    border-right: 2px solid #94A3B8;
+}}
+QCheckBox {{
+    color: {COR_TEXTO};
+    spacing: 6px;
+}}
 QHeaderView::section {{
     background-color: {COR_AZUL_EXCEL};
     color: #FFFFFF;
@@ -795,6 +805,158 @@ class TabelaAutoExpansivel(QTableWidget):
             event.ignore()
             return
         super().wheelEvent(event)
+
+
+class TabelaMatrizNomeCongelado(QTableWidget):
+    """QTableWidget com a coluna 0 (Nome) congelada à esquerda durante a rolagem horizontal."""
+
+    def __init__(self, rows: int = 0, cols: int = 0, parent=None):
+        super().__init__(rows, cols, parent)
+        self._sincronizando_secao = False
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+
+        self.view_congelada = QTableView(self)
+        self.view_congelada.setObjectName("FrozenTableColumn")
+        self.view_congelada.setFrameShape(QFrame.Shape.NoFrame)
+        self.view_congelada.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.view_congelada.setAlternatingRowColors(True)
+        self.view_congelada.setWordWrap(False)
+        self.view_congelada.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.view_congelada.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.view_congelada.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view_congelada.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view_congelada.verticalHeader().setVisible(False)
+        self.view_congelada.verticalHeader().setDefaultSectionSize(32)
+        self.view_congelada.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.view_congelada.setModel(self.model())
+        self.view_congelada.setSelectionModel(self.selectionModel())
+        self.view_congelada.viewport().installEventFilter(self)
+        self.view_congelada.doubleClicked.connect(
+            lambda idx: self.cellDoubleClicked.emit(idx.row(), idx.column())
+        )
+        self.view_congelada.setVisible(False)
+        self.viewport().stackUnder(self.view_congelada)
+
+        self.horizontalHeader().sectionResized.connect(self._ao_redimensionar_secao_h)
+        self.view_congelada.horizontalHeader().sectionResized.connect(self._ao_redimensionar_congelada_h)
+        self.verticalHeader().sectionResized.connect(self._ao_redimensionar_secao_v)
+        self.verticalScrollBar().valueChanged.connect(self.view_congelada.verticalScrollBar().setValue)
+        self.view_congelada.verticalScrollBar().valueChanged.connect(self.verticalScrollBar().setValue)
+        self.horizontalScrollBar().rangeChanged.connect(lambda *_: self._atualizar_geometria_congelada())
+        self.verticalScrollBar().rangeChanged.connect(lambda *_: self._atualizar_geometria_congelada())
+        self.currentCellChanged.connect(self._garantir_celula_visivel_apos_fixa)
+
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            shiboken6.isValid(self)
+            and shiboken6.isValid(self.view_congelada)
+            and obj is self.view_congelada.viewport()
+            and event is not None
+            and event.type() == QEvent.Type.Wheel
+        ):
+            self.wheelEvent(event)
+            return True
+        return super().eventFilter(obj, event)
+
+    def _ao_redimensionar_secao_h(self, indice: int, _antigo: int, novo: int) -> None:
+        if indice != 0 or self._sincronizando_secao or not shiboken6.isValid(self.view_congelada):
+            return
+        self._sincronizando_secao = True
+        try:
+            self.view_congelada.setColumnWidth(0, max(0, novo))
+        finally:
+            self._sincronizando_secao = False
+        self._atualizar_geometria_congelada()
+
+    def _ao_redimensionar_congelada_h(self, indice: int, _antigo: int, novo: int) -> None:
+        if indice != 0 or self._sincronizando_secao:
+            return
+        self._sincronizando_secao = True
+        try:
+            self.setColumnWidth(0, max(0, novo))
+        finally:
+            self._sincronizando_secao = False
+        self._atualizar_geometria_congelada()
+
+    def _ao_redimensionar_secao_v(self, linha: int, _antigo: int, novo: int) -> None:
+        if shiboken6.isValid(self.view_congelada):
+            self.view_congelada.setRowHeight(linha, novo)
+
+    def _garantir_celula_visivel_apos_fixa(self, row: int, col: int, _prev_r: int, _prev_c: int) -> None:
+        if col < 1 or row < 0 or self.isColumnHidden(0):
+            return
+        idx = self.model().index(row, col)
+        vr = self.visualRect(idx)
+        col0_w = self.columnWidth(0)
+        if vr.isValid() and vr.left() < col0_w:
+            hsb = self.horizontalScrollBar()
+            if hsb is not None and hsb.maximum() > 0:
+                hsb.setValue(max(0, hsb.value() - (col0_w - vr.left())))
+
+    def sincronizar_coluna_congelada(self) -> None:
+        if not shiboken6.isValid(self) or not shiboken6.isValid(self.view_congelada):
+            return
+        cols = self.columnCount()
+        if cols <= 0:
+            self.view_congelada.setVisible(False)
+            return
+
+        self.view_congelada.setSelectionBehavior(self.selectionBehavior())
+        self.view_congelada.setSelectionMode(self.selectionMode())
+        self.view_congelada.setColumnHidden(0, self.isColumnHidden(0))
+        for c in range(1, cols):
+            self.view_congelada.setColumnHidden(c, True)
+
+        hdr_c = self.view_congelada.horizontalHeader()
+        hdr_c.setStretchLastSection(False)
+        hdr_c.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.view_congelada.verticalHeader().setDefaultSectionSize(self.verticalHeader().defaultSectionSize())
+        for r in range(self.rowCount()):
+            h_r = self.rowHeight(r)
+            if h_r > 0:
+                self.view_congelada.setRowHeight(r, h_r)
+
+        self._sincronizando_secao = True
+        try:
+            self.view_congelada.setColumnWidth(0, self.columnWidth(0))
+        finally:
+            self._sincronizando_secao = False
+
+        self._atualizar_geometria_congelada()
+        QTimer.singleShot(0, self._atualizar_geometria_congelada)
+
+    def _atualizar_geometria_congelada(self) -> None:
+        if not shiboken6.isValid(self) or not shiboken6.isValid(self.view_congelada):
+            return
+        if self.columnCount() <= 0 or self.isColumnHidden(0):
+            self.view_congelada.setVisible(False)
+            return
+
+        col0_w = self.columnWidth(0)
+        vp_h = self.viewport().height()
+        if col0_w <= 0 or vp_h <= 0:
+            self.view_congelada.setVisible(False)
+            return
+
+        fw = self.frameWidth()
+        hdr = self.horizontalHeader()
+        hdr_h = hdr.height() if hdr.isVisible() and hdr.height() > 0 else max(30, hdr.sizeHint().height())
+        if hdr_h > 0:
+            self.view_congelada.horizontalHeader().setFixedHeight(hdr_h)
+        # +2 px compensa a borda direita de 2 px mantendo largura útil exata da coluna 0
+        self.view_congelada.setGeometry(fw, fw, col0_w + 2, hdr_h + vp_h)
+        self.view_congelada.setVisible(True)
+        self.view_congelada.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._atualizar_geometria_congelada()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._atualizar_geometria_congelada()
+        QTimer.singleShot(0, self._atualizar_geometria_congelada)
 
 
 def ajustar_altura_tabela_por_linhas(

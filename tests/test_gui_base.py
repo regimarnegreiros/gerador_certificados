@@ -1534,6 +1534,85 @@ class TestGuiBase(unittest.TestCase):
         duracao.close()
         tab.close()
 
+    def test_tab_relatorio_coluna_nome_congelada_modo_compacto_ocultar_email_e_expandir(self):
+        from gui.tabs.tab_relatorio import TabRelatorioWidget, _DialogMatrizExpandida
+
+        tab = TabRelatorioWidget(lambda *_a, **_k: None, self.temp_dir)
+        tab.resize(1100, 620)
+        titulos = [f"Encontro {i} — {10 + i:02d}/09/2026" for i in range(1, 7)]
+        parts = [
+            {
+                "nome": f"SERVIDOR TESTE {idx:02d}",
+                "email": f"servidor{idx}@anm.gov.br",
+                "encontros": [
+                    {"status": "Ausente" if (idx + j) % 3 == 0 else "Presente", "duracao": "00:00:00" if (idx + j) % 3 == 0 else "03:45:00"}
+                    for j in range(6)
+                ],
+                "presencas": 4,
+                "ch_total": "15:00:00",
+                "pct_ch": 0.75,
+                "apto_ch": "APTO",
+            }
+            for idx in range(1, 15)
+        ]
+        tab._matriz = {"titulos_encontros": titulos, "participantes": parts}
+        tab._sincronizar_paineis_matriz(tem_relatorio=True)
+        tab.show()
+        for _ in range(4):
+            QApplication.processEvents()
+
+        tbl = tab.tabela_matriz
+        # 1. Coluna Nome congelada visível apenas para col 0 e alinhada ao rolar horizontalmente
+        self.assertTrue(tbl.view_congelada.isVisibleTo(tbl))
+        self.assertFalse(tbl.view_congelada.isColumnHidden(0))
+        self.assertTrue(tbl.view_congelada.isColumnHidden(1))
+        self.assertGreaterEqual(tbl.view_congelada.width(), tbl.columnWidth(0))
+
+        tbl.horizontalScrollBar().setValue(tbl.horizontalScrollBar().maximum())
+        tbl.verticalScrollBar().setValue(120)
+        QApplication.processEvents()
+        self.assertEqual(tbl.view_congelada.verticalScrollBar().value(), tbl.verticalScrollBar().value())
+        self.assertGreaterEqual(tbl.view_congelada.x(), 0)
+
+        # 2. Alternar Exibir E-mail e Modo compacto reduz largura e abrevia cabeçalhos/células
+        self.assertFalse(tbl.isColumnHidden(1))
+        tab.chk_exibir_email.setChecked(False)
+        QApplication.processEvents()
+        self.assertTrue(tbl.isColumnHidden(1))
+
+        larg_enc_normal = tbl.columnWidth(2)
+        tab.chk_modo_compacto.setChecked(True)
+        QApplication.processEvents()
+        self.assertEqual(tbl.horizontalHeaderItem(2).text(), "E1 • 11/09")
+        self.assertLess(tbl.columnWidth(2), larg_enc_normal)
+        self.assertEqual(tbl.item(0, 2).text(), "✓ 03:45")
+        self.assertEqual(tbl.item(0, 4).text(), "Falta")
+        self.assertTrue(tbl.view_congelada.isVisibleTo(tbl))
+
+        # 3. Janela expandida herda filtros/opções, mantém Nome congelado e sincroniza de volta ao fechar
+        tab._caminho_relatorio = self.temp_dir / "rel.xlsx"
+        tab.txt_busca.setText("05")
+
+        def _fake_exec_exp(dlg_self):
+            QApplication.processEvents()
+            self.assertEqual(dlg_self.painel.txt_busca.text(), "05")
+            self.assertFalse(dlg_self.painel.chk_exibir_email.isChecked())
+            self.assertTrue(dlg_self.painel.chk_modo_compacto.isChecked())
+            self.assertEqual(dlg_self.painel.tabela_matriz.rowCount(), 1)
+            self.assertTrue(dlg_self.painel.tabela_matriz.view_congelada.isVisible())
+            dlg_self.painel.chk_exibir_email.setChecked(True)
+            dlg_self.painel.txt_busca.setText("")
+            return 1
+
+        with patch.object(_DialogMatrizExpandida, "exec", _fake_exec_exp):
+            tab.btn_expandir.click()
+
+        self.assertTrue(tab.chk_exibir_email.isChecked())
+        self.assertEqual(tab.txt_busca.text(), "")
+        self.assertEqual(tbl.rowCount(), 14)
+        self.assertIsNone(tab._dlg_expandido)
+        tab.close()
+
 
 if __name__ == "__main__":
     unittest.main()
