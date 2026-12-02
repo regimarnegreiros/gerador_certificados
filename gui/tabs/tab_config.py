@@ -8,8 +8,8 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -36,6 +36,7 @@ from core.cursos_repo import (
     sincronizar_encontros_e_autopreencher,
 )
 from gui.theme import (
+    ControladorBotaoSalvar,
     DoubleSpinBoxSemScroll,
     SpinBoxSemScroll,
     aplicar_estado_validacao_campo,
@@ -56,6 +57,7 @@ class TabConfigWidget(QWidget):
         self._raiz_dados = raiz_dados
         self._pasta_curso: Optional[Path] = None
         self._cfg: Optional[CursoConfig] = None
+        self._carregando_form = False
         self._valores_carregados: Dict[str, object] = {}
         self._construir_ui()
 
@@ -72,13 +74,13 @@ class TabConfigWidget(QWidget):
         conteudo.setObjectName("ScrollAreaContent")
         layout = QVBoxLayout(conteudo)
         layout.setContentsMargins(6, 4, 8, 4)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         # Card 1: Dados Gerais e Emissão
         self.card_gerais = QFrame()
         self.card_gerais.setProperty("class", "Card")
         gerais_v = QVBoxLayout(self.card_gerais)
-        gerais_v.setContentsMargins(14, 10, 14, 10)
+        gerais_v.setContentsMargins(14, 9, 14, 9)
         gerais_v.setSpacing(6)
 
         topo_g = QHBoxLayout()
@@ -90,8 +92,9 @@ class TabConfigWidget(QWidget):
         topo_g.addWidget(self.btn_recalcular_vars)
         gerais_v.addLayout(topo_g)
 
-        form_g = QFormLayout()
-        form_g.setSpacing(8)
+        grid_g = QGridLayout()
+        grid_g.setHorizontalSpacing(10)
+        grid_g.setVerticalSpacing(6)
 
         self.txt_nome_curso = QLineEdit()
         self.spin_carga_horaria = DoubleSpinBoxSemScroll()
@@ -99,15 +102,16 @@ class TabConfigWidget(QWidget):
         self.spin_carga_horaria.setDecimals(2)
         self.spin_carga_horaria.setSingleStep(1.0)
         self.spin_carga_horaria.setSuffix(" h")
-        self.spin_carga_horaria.setMinimumWidth(130)
+        self.spin_carga_horaria.setFixedWidth(115)
 
         self.spin_custo_total = DoubleSpinBoxSemScroll()
         self.spin_custo_total.setRange(0.0, 99999999.99)
         self.spin_custo_total.setDecimals(2)
         self.spin_custo_total.setPrefix("R$ ")
-        self.spin_custo_total.setMinimumWidth(145)
+        self.spin_custo_total.setFixedWidth(135)
 
         datas_row = QHBoxLayout()
+        datas_row.setSpacing(8)
         self.txt_data_inicio = CampoDataWidget("DD/MM/AAAA", permitir_vazio=False)
         self.txt_data_fim = CampoDataWidget("Opcional (1 dia)", permitir_vazio=True)
         self.txt_data_emissao = CampoDataWidget("DD/MM/AAAA", permitir_vazio=False)
@@ -127,22 +131,22 @@ class TabConfigWidget(QWidget):
         datas_row.addWidget(self.txt_data_emissao, 1)
 
         self.txt_local_emissao = QLineEdit()
-
         self.txt_nome_curso.editingFinished.connect(self._ao_finalizar_nome_curso)
 
-        form_g.addRow("Nome oficial do curso:", self.txt_nome_curso)
+        grid_g.addWidget(QLabel("Nome oficial do curso:"), 0, 0)
+        grid_g.addWidget(self.txt_nome_curso, 0, 1, 1, 5)
 
-        linha_ch_custo = QHBoxLayout()
-        linha_ch_custo.addWidget(self.spin_carga_horaria)
-        linha_ch_custo.addSpacing(14)
-        linha_ch_custo.addWidget(QLabel("Custo total do curso:"))
-        linha_ch_custo.addWidget(self.spin_custo_total)
-        linha_ch_custo.addStretch(1)
-        form_g.addRow("Carga horária total:", linha_ch_custo)
+        grid_g.addWidget(QLabel("Carga horária total:"), 1, 0)
+        grid_g.addWidget(self.spin_carga_horaria, 1, 1)
+        grid_g.addWidget(QLabel("Custo total:"), 1, 2)
+        grid_g.addWidget(self.spin_custo_total, 1, 3)
+        grid_g.addWidget(QLabel("Local de emissão:"), 1, 4)
+        grid_g.addWidget(self.txt_local_emissao, 1, 5)
 
-        form_g.addRow("Datas (digite ou calendário):", datas_row)
-        form_g.addRow("Local de emissão:", self.txt_local_emissao)
-        gerais_v.addLayout(form_g)
+        grid_g.addWidget(QLabel("Datas do curso:"), 2, 0)
+        grid_g.addLayout(datas_row, 2, 1, 1, 5)
+        grid_g.setColumnStretch(5, 1)
+        gerais_v.addLayout(grid_g)
 
         self.lbl_validacao_gerais = QLabel("")
         self.lbl_validacao_gerais.setWordWrap(True)
@@ -151,6 +155,7 @@ class TabConfigWidget(QWidget):
         for sinal_campo in (
             self.txt_nome_curso.textChanged,
             self.spin_carga_horaria.valueChanged,
+            self.spin_custo_total.valueChanged,
             self.txt_data_inicio.textChanged,
             self.txt_data_fim.textChanged,
             self.txt_data_emissao.textChanged,
@@ -164,53 +169,80 @@ class TabConfigWidget(QWidget):
         self.card_criterios = QFrame()
         self.card_criterios.setProperty("class", "Card")
         crit_v = QVBoxLayout(self.card_criterios)
-        crit_v.setContentsMargins(14, 10, 14, 10)
+        crit_v.setContentsMargins(14, 9, 14, 9)
         crit_v.setSpacing(6)
 
         lbl_c = QLabel("Critérios de Aprovação")
         lbl_c.setProperty("class", "SectionHeader")
         crit_v.addWidget(lbl_c)
 
-        criterios_row = QHBoxLayout()
+        grid_c = QGridLayout()
+        grid_c.setHorizontalSpacing(18)
+        grid_c.setVerticalSpacing(4)
+
         self.spin_pct_carga = SpinBoxSemScroll()
         self.spin_pct_carga.setRange(0, 100)
         self.spin_pct_carga.setSuffix("%")
-        self.spin_pct_carga.setMinimumWidth(100)
+        self.spin_pct_carga.setFixedWidth(92)
         self.spin_pct_carga.setToolTip("Percentual mínimo da carga horária total que o participante deve somar.")
 
         self.spin_pct_encontros = SpinBoxSemScroll()
         self.spin_pct_encontros.setRange(0, 100)
         self.spin_pct_encontros.setSuffix("%")
-        self.spin_pct_encontros.setMinimumWidth(100)
+        self.spin_pct_encontros.setFixedWidth(92)
         self.spin_pct_encontros.setToolTip("Percentual mínimo de encontros com presença validada.")
 
         self.spin_tempo_min = SpinBoxSemScroll()
         self.spin_tempo_min.setRange(0, 600)
         self.spin_tempo_min.setSuffix(" min")
-        self.spin_tempo_min.setMinimumWidth(115)
+        self.spin_tempo_min.setFixedWidth(104)
         self.spin_tempo_min.setToolTip("Tempo mínimo na reunião para contabilizar presença naquele encontro.")
 
-        criterios_row.addWidget(QLabel("Carga mínima:"))
-        criterios_row.addWidget(self.spin_pct_carga)
-        criterios_row.addSpacing(10)
-        criterios_row.addWidget(QLabel("Frequência mínima:"))
-        criterios_row.addWidget(self.spin_pct_encontros)
-        criterios_row.addSpacing(10)
-        criterios_row.addWidget(QLabel("Permanência mínima/encontro:"))
-        criterios_row.addWidget(self.spin_tempo_min)
-        criterios_row.addStretch(1)
-        crit_v.addLayout(criterios_row)
+        col0_topo = QHBoxLayout()
+        col0_topo.setSpacing(6)
+        col0_topo.addWidget(QLabel("Carga mínima:"))
+        col0_topo.addWidget(self.spin_pct_carga)
+        col0_topo.addStretch(1)
 
-        self.lbl_explicacao_criterios = QLabel(
-            "<b>• Carga mínima:</b> percentual mínimo da carga horária total que o participante deve somar ao longo do curso.<br>"
-            "<b>• Frequência mínima:</b> percentual mínimo de encontros em que o participante precisa ter presença validada (arredondado para cima).<br>"
-            "<b>• Permanência mínima/encontro:</b> tempo mínimo dentro da reunião para que o comparecimento conte como presença naquele encontro."
+        col1_topo = QHBoxLayout()
+        col1_topo.setSpacing(6)
+        col1_topo.addWidget(QLabel("Frequência mínima:"))
+        col1_topo.addWidget(self.spin_pct_encontros)
+        col1_topo.addStretch(1)
+
+        col2_topo = QHBoxLayout()
+        col2_topo.setSpacing(6)
+        col2_topo.addWidget(QLabel("Permanência mínima/encontro:"))
+        col2_topo.addWidget(self.spin_tempo_min)
+        col2_topo.addStretch(1)
+
+        self.lbl_exp_carga = QLabel(
+            "Percentual mínimo da carga horária total que o participante deve somar ao longo do curso."
         )
-        self.lbl_explicacao_criterios.setTextFormat(Qt.TextFormat.RichText)
-        self.lbl_explicacao_criterios.setProperty("class", "MutedText")
-        self.lbl_explicacao_criterios.setStyleSheet("color: #475569; font-size: 8.5pt;")
-        self.lbl_explicacao_criterios.setWordWrap(True)
-        crit_v.addWidget(self.lbl_explicacao_criterios)
+        self.lbl_exp_freq = QLabel(
+            "Percentual mínimo de encontros com presença validada (arredondado para cima)."
+        )
+        self.lbl_exp_perm = QLabel(
+            "Tempo mínimo dentro da reunião para que o comparecimento conte como presença no encontro."
+        )
+        for lbl_exp in (self.lbl_exp_carga, self.lbl_exp_freq, self.lbl_exp_perm):
+            lbl_exp.setProperty("class", "MutedText")
+            lbl_exp.setStyleSheet("color: #475569; font-size: 8.3pt;")
+            lbl_exp.setWordWrap(True)
+
+        grid_c.addLayout(col0_topo, 0, 0)
+        grid_c.addLayout(col1_topo, 0, 1)
+        grid_c.addLayout(col2_topo, 0, 2)
+        grid_c.addWidget(self.lbl_exp_carga, 1, 0, Qt.AlignmentFlag.AlignTop)
+        grid_c.addWidget(self.lbl_exp_freq, 1, 1, Qt.AlignmentFlag.AlignTop)
+        grid_c.addWidget(self.lbl_exp_perm, 1, 2, Qt.AlignmentFlag.AlignTop)
+        grid_c.setColumnStretch(0, 1)
+        grid_c.setColumnStretch(1, 1)
+        grid_c.setColumnStretch(2, 1)
+        crit_v.addLayout(grid_c)
+
+        for spin_c in (self.spin_pct_carga, self.spin_pct_encontros, self.spin_tempo_min):
+            spin_c.valueChanged.connect(self._atualizar_validacao_campos)
 
         layout.addWidget(self.card_criterios)
 
@@ -218,8 +250,8 @@ class TabConfigWidget(QWidget):
         self.card_ignorados = QFrame()
         self.card_ignorados.setProperty("class", "Card")
         ign_v = QVBoxLayout(self.card_ignorados)
-        ign_v.setContentsMargins(14, 10, 14, 10)
-        ign_v.setSpacing(6)
+        ign_v.setContentsMargins(14, 9, 14, 9)
+        ign_v.setSpacing(5)
 
         topo_ign = QHBoxLayout()
         lbl_ign_tit = QLabel("E-mails Ignorados na Apuração")
@@ -247,14 +279,24 @@ class TabConfigWidget(QWidget):
 
         # Rodapé de ações
         rodape = QHBoxLayout()
+        rodape.setSpacing(8)
         rodape.addStretch(1)
+        self.lbl_feedback_salvar = QLabel("")
         self.btn_salvar = QPushButton("Salvar Configurações")
-        self.btn_salvar.setObjectName("PrimaryButton")
+        self.btn_salvar.setObjectName("SuccessOutlineButton")
         self.btn_salvar.clicked.connect(self.salvar_configuracoes)
+        self._ctrl_salvar = ControladorBotaoSalvar(
+            self.btn_salvar,
+            self.lbl_feedback_salvar,
+            texto_base="Salvar Configurações",
+            texto_salvo="✓ Salvo!",
+        )
 
         self.btn_avancar = QPushButton("Avançar para Relatório →")
+        self.btn_avancar.setObjectName("PrimaryButton")
         self.btn_avancar.clicked.connect(self._salvar_e_avancar)
 
+        rodape.addWidget(self.lbl_feedback_salvar)
         rodape.addWidget(self.btn_salvar)
         rodape.addWidget(self.btn_avancar)
         root.addLayout(rodape)
@@ -263,32 +305,40 @@ class TabConfigWidget(QWidget):
         return listar_participantes_conhecidos_curso(self._pasta_curso, raiz=self._raiz_dados)
 
     def carregar_curso(self, pasta_curso: Path, cfg: CursoConfig) -> None:
+        trocou_curso = pasta_curso != self._pasta_curso
         self._pasta_curso = pasta_curso
         self._cfg = cfg
+        self._carregando_form = True
+        try:
+            self.txt_nome_curso.setText(cfg.nome_do_curso)
+            self.spin_carga_horaria.setValue(float(cfg.carga_horaria or 0.0))
+            self.spin_custo_total.setValue(float(cfg.custo_total_em_reais or 0.0))
+            self.txt_data_inicio.setText(cfg.data_inicio)
+            self.txt_data_fim.setText(cfg.data_fim)
+            self.txt_data_emissao.setText(cfg.data_emissao)
+            self.txt_local_emissao.setText(cfg.local_emissao or DEFAULT_LOCAL_EMISSAO)
 
-        self.txt_nome_curso.setText(cfg.nome_do_curso)
-        self.spin_carga_horaria.setValue(float(cfg.carga_horaria or 0.0))
-        self.spin_custo_total.setValue(float(cfg.custo_total_em_reais or 0.0))
-        self.txt_data_inicio.setText(cfg.data_inicio)
-        self.txt_data_fim.setText(cfg.data_fim)
-        self.txt_data_emissao.setText(cfg.data_emissao)
-        self.txt_local_emissao.setText(cfg.local_emissao or DEFAULT_LOCAL_EMISSAO)
+            self.spin_pct_carga.setValue(int(round(float(cfg.percentual_minimo_carga) * 100)))
+            self.spin_pct_encontros.setValue(int(round(float(cfg.percentual_minimo_encontros) * 100)))
+            self.spin_tempo_min.setValue(int(cfg.tempo_minimo_presenca_minutos))
+            self.txt_ignorar_emails.definir_emails(cfg.ignorar_emails, emitir_sinal=False)
 
-        self.spin_pct_carga.setValue(int(round(float(cfg.percentual_minimo_carga) * 100)))
-        self.spin_pct_encontros.setValue(int(round(float(cfg.percentual_minimo_encontros) * 100)))
-        self.spin_tempo_min.setValue(int(cfg.tempo_minimo_presenca_minutos))
-        self.txt_ignorar_emails.definir_emails(cfg.ignorar_emails, emitir_sinal=False)
-
-        self._valores_carregados = {
-            "carga_horaria": round(float(cfg.carga_horaria or 0.0), 2),
-            "data_inicio": cfg.data_inicio.strip(),
-            "data_fim": cfg.data_fim.strip(),
-            "data_emissao": cfg.data_emissao.strip(),
-        }
+            self._valores_carregados = {
+                "carga_horaria": round(float(cfg.carga_horaria or 0.0), 2),
+                "data_inicio": cfg.data_inicio.strip(),
+                "data_fim": cfg.data_fim.strip(),
+                "data_emissao": cfg.data_emissao.strip(),
+            }
+        finally:
+            self._carregando_form = False
+        if trocou_curso:
+            self._ctrl_salvar.resetar()
         self._atualizar_validacao_campos()
 
     def _atualizar_validacao_campos(self, *_args) -> None:
         """Verifica em tempo real os campos de Dados Gerais e Emissão e destaca pendências."""
+        if self._carregando_form:
+            return
         erros: List[str] = []
         avisos: List[str] = []
         tem_encontros = bool(self._cfg and self._cfg.encontros)
@@ -376,7 +426,7 @@ class TabConfigWidget(QWidget):
             aplicar_estado_validacao_campo(self.txt_ignorar_emails.tabela, "")
 
         pode_salvar = not erros and ch > 0.0 and bool(s_ini) and bool(s_emi)
-        self.btn_salvar.setEnabled(pode_salvar)
+        self._ctrl_salvar.definir_alterado(self.tem_alteracoes_nao_salvas(), habilitado=pode_salvar)
         self.btn_avancar.setEnabled(pode_salvar)
 
         if erros:
@@ -554,6 +604,7 @@ class TabConfigWidget(QWidget):
 
         salvar_curso(self._pasta_curso, candidato)
         self.carregar_curso(self._pasta_curso, candidato)
+        self._ctrl_salvar.marcar_salvo()
         self.curso_atualizado.emit(candidato)
         self.log_solicitado.emit("sucesso", f"Configurações do curso '{candidato.nome_do_curso}' salvas.")
         return True

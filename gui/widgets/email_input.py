@@ -497,6 +497,7 @@ class ListaEmailsIgnoradosWidget(QWidget):
         barra.setSpacing(6)
 
         self.txt_novo_email = CampoEmailLineEdit(placeholder="Ex: organizador@anm.gov.br")
+        self.txt_novo_email.setMinimumWidth(190)
         self.txt_novo_email.textChanged.connect(self._ao_editar_novo)
         self.txt_novo_email.returnPressed.connect(self._ao_clicar_adicionar)
 
@@ -504,13 +505,6 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.btn_adicionar.setEnabled(False)
         self.btn_adicionar.setToolTip("Adiciona o e-mail digitado à lista de ignorados")
         self.btn_adicionar.clicked.connect(self._ao_clicar_adicionar)
-
-        barra.addWidget(self.txt_novo_email, 1)
-        barra.addWidget(self.btn_adicionar)
-        layout.addLayout(barra)
-
-        opcoes = QHBoxLayout()
-        opcoes.setSpacing(6)
 
         self.btn_selecionar_listas = QPushButton("Selecionar das listas...")
         self.btn_selecionar_listas.setToolTip(
@@ -523,15 +517,17 @@ class ListaEmailsIgnoradosWidget(QWidget):
         self.btn_adicionar_lote.clicked.connect(self._ao_clicar_adicionar_lote)
 
         self.btn_limpar_todos = QPushButton("Limpar")
+        self.btn_limpar_todos.setObjectName("TableDangerHoverButton")
         self.btn_limpar_todos.setToolTip("Remove todos os e-mails ignorados da lista")
         self.btn_limpar_todos.clicked.connect(self._ao_clicar_limpar)
         self.btn_limpar_todos.setVisible(False)
 
-        opcoes.addWidget(self.btn_selecionar_listas)
-        opcoes.addWidget(self.btn_adicionar_lote)
-        opcoes.addStretch(1)
-        opcoes.addWidget(self.btn_limpar_todos)
-        layout.addLayout(opcoes)
+        barra.addWidget(self.txt_novo_email, 1)
+        barra.addWidget(self.btn_adicionar)
+        barra.addWidget(self.btn_selecionar_listas)
+        barra.addWidget(self.btn_adicionar_lote)
+        barra.addWidget(self.btn_limpar_todos)
+        layout.addLayout(barra)
 
         self.lbl_feedback = QLabel("")
         self.lbl_feedback.setWordWrap(True)
@@ -745,6 +741,7 @@ class ListaEmailsIgnoradosWidget(QWidget):
             btn_wrap = criar_botao_acao_tabela(
                 "Remover",
                 lambda _chk=False, alvo=email: self.remover_email(alvo),
+                object_name="TableDangerHoverButton",
             )
             self.tabela.setCellWidget(row, 2, btn_wrap)
 

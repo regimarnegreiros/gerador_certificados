@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 from typing import Any, Dict, List, Optional, Union
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, Signal
 import shiboken6
 from PySide6.QtWidgets import (
     QDialog,
@@ -211,6 +211,9 @@ class MainWindow(QMainWindow):
 
         self.lista_cursos = QListWidget()
         self.lista_cursos.setObjectName("CourseList")
+        self.lista_cursos.setWordWrap(True)
+        self.lista_cursos.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lista_cursos.setSpacing(2)
         self.lista_cursos.currentItemChanged.connect(self._ao_selecionar_item_curso)
         layout.addWidget(self.lista_cursos, 1)
 
@@ -297,7 +300,13 @@ class MainWindow(QMainWindow):
         self.lbl_curso_meta.setProperty("class", "MutedText")
         info_box.addWidget(self.lbl_curso_titulo)
         info_box.addWidget(self.lbl_curso_meta)
+
+        self.lbl_curso_status_badge = QLabel("")
+        self.lbl_curso_status_badge.setObjectName("CourseStatusBadge")
+        self.lbl_curso_status_badge.setVisible(False)
+
         cab_layout.addLayout(info_box, 1)
+        cab_layout.addWidget(self.lbl_curso_status_badge, 0, Qt.AlignmentFlag.AlignVCenter)
 
         layout.addWidget(cab_card)
 
@@ -419,10 +428,15 @@ class MainWindow(QMainWindow):
         self.lista_cursos.clear()
 
         item_para_selecionar: Optional[QListWidgetItem] = None
+        fm = self.lista_cursos.fontMetrics()
+        larg_util = max(180, (self.lista_cursos.viewport().width() or 256) - 24)
         for c in self._cursos_cache:
             if termo and termo not in c["nome_do_curso"].lower():
                 continue
-            item = QListWidgetItem(self._formatar_texto_item_curso(c))
+            texto_item = self._formatar_texto_item_curso(c)
+            item = QListWidgetItem(texto_item)
+            rect_txt = fm.boundingRect(QRect(0, 0, larg_util, 0), Qt.TextFlag.TextWordWrap, texto_item)
+            item.setSizeHint(QSize(larg_util, max(50, rect_txt.height() + 18)))
             item.setData(Qt.ItemDataRole.UserRole, c["id_curso"])
             self.lista_cursos.addItem(item)
             if alvo and c["id_curso"] == alvo:
@@ -553,11 +567,13 @@ class MainWindow(QMainWindow):
         self.tab_certificados.atualizar_dados()
         self.tab_emails.atualizar_dados()
         self._atualizar_sidebar_sem_recarregar_abas()
+        self._atualizar_cabecalho_curso()
 
     def _ao_certificados_atualizados(self) -> None:
         """Atualiza aba de e-mails e badge na barra lateral após gerar/juntar certificados."""
         self.tab_emails.atualizar_dados()
         self._atualizar_sidebar_sem_recarregar_abas()
+        self._atualizar_cabecalho_curso()
 
     # ------------------------------------------------------------------
     # DIAGNÓSTICO DO AMBIENTE (POWERPOINT, OUTLOOK CLÁSSICO, RECURSOS)
@@ -826,6 +842,30 @@ class MainWindow(QMainWindow):
                 partes_meta.append(f"Data: {cfg.data_inicio}")
         partes_meta.append(f"Encontros: {len(cfg.encontros)}")
         self.lbl_curso_meta.setText("  |  ".join(partes_meta))
+
+        badge_txt = "Novo"
+        nivel = "AVISO"
+        for c in getattr(self, "_cursos_cache", []):
+            if c.get("id_curso") == cfg.id_curso:
+                if c.get("qtd_certificados", 0) > 0:
+                    badge_txt = "Certificados OK"
+                    nivel = "OK"
+                elif c.get("tem_relatorio"):
+                    badge_txt = "Relatório OK"
+                    nivel = "OK"
+                elif c.get("qtd_presencas", 0) > 0:
+                    badge_txt = f"{c['qtd_presencas']} lista(s)"
+                    nivel = "INFO"
+                break
+        else:
+            if len(cfg.encontros) > 0:
+                badge_txt = f"{len(cfg.encontros)} lista(s)"
+                nivel = "INFO"
+
+        self.lbl_curso_status_badge.setText(badge_txt)
+        self.lbl_curso_status_badge.setProperty("nivel", nivel)
+        self.lbl_curso_status_badge.setVisible(True)
+        repolish_widget(self.lbl_curso_status_badge)
 
     def acao_novo_curso(self, nome_predefinido: Optional[str] = None) -> Optional[str]:
         """Cria um novo curso (solicitando o nome por diálogo quando não fornecido)."""

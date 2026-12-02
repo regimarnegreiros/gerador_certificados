@@ -247,14 +247,31 @@ class _PainelMatrizPresencas(QWidget):
         filtros_m.addWidget(self.chk_modo_compacto)
         v.addLayout(filtros_m)
 
+        dica_legend_row = QHBoxLayout()
+        dica_legend_row.setSpacing(8)
         lbl_dica = QLabel(
-            "Dica: dê duplo clique em qualquer célula de encontro ('Ausente', 'Presente' parcial ou 'Justificado') "
-            "— ou selecione o encontro e clique em 'Justificar / Editar Falta...' — para abonar o tempo. "
-            "A coluna Nome permanece fixa à esquerda durante a rolagem horizontal."
+            "Dica: dê duplo clique em 'Ausente', 'Presente' parcial ou 'Justificado' para abonar tempo. Coluna Nome fica fixa."
         )
         lbl_dica.setProperty("class", "MutedText")
         lbl_dica.setWordWrap(True)
-        v.addWidget(lbl_dica)
+
+        legenda_h = QHBoxLayout()
+        legenda_h.setSpacing(6)
+        for txt_leg, cor_txt, cor_bg, cor_bd in (
+            ("● Presente", "#168821", "#F0FDF4", "#BBF7D0"),
+            ("● Justificado", "#1351B4", "#EFF6FF", "#BFDBFE"),
+            ("● Ausente", "#C62828", "#FEF2F2", "#FECACA"),
+        ):
+            chip = QLabel(txt_leg)
+            chip.setStyleSheet(
+                f"color: {cor_txt}; background-color: {cor_bg}; border: 1px solid {cor_bd}; "
+                "border-radius: 9px; padding: 1px 7px; font-size: 7.8pt; font-weight: 600;"
+            )
+            legenda_h.addWidget(chip)
+
+        dica_legend_row.addWidget(lbl_dica, 1)
+        dica_legend_row.addLayout(legenda_h)
+        v.addLayout(dica_legend_row)
 
         self.tabela_matriz = TabelaMatrizNomeCongelado(0, 0)
         self.tabela_matriz.setAlternatingRowColors(True)
@@ -438,11 +455,11 @@ class _PainelMatrizPresencas(QWidget):
         self.tabela_matriz.setColumnHidden(1, not exibir_email)
 
         if len(titulos) == 0:
-            larguras_min = {0: 250, 1: 180, 2: 90, 3: 88, 4: 74, 5: 98}
-            larguras_max = {0: 290, 1: 230}
+            larguras_min = {0: 220, 1: 165, 2: 90, 3: 88, 4: 74, 5: 98}
+            larguras_max = {0: 260, 1: 195}
         elif compacto:
-            larguras_min = {0: 195, 1: 165}
-            larguras_max = {0: 225, 1: 195}
+            larguras_min = {0: 185, 1: 145}
+            larguras_max = {0: 215, 1: 170}
             for idx_t in range(len(titulos)):
                 larguras_min[2 + idx_t] = 86
                 larguras_max[2 + idx_t] = 104
@@ -452,15 +469,15 @@ class _PainelMatrizPresencas(QWidget):
             larguras_min[base_f + 2] = 60
             larguras_min[base_f + 3] = 84
         else:
-            larguras_min = {0: 250, 1: 200}
+            larguras_min = {0: 215, 1: 155}
             for idx_t in range(len(titulos)):
-                larguras_min[2 + idx_t] = 175
+                larguras_min[2 + idx_t] = 152
             base_f = 2 + len(titulos)
-            larguras_min[base_f] = 95
-            larguras_min[base_f + 1] = 95
-            larguras_min[base_f + 2] = 80
-            larguras_min[base_f + 3] = 105
-            larguras_max = {0: 290, 1: 230}
+            larguras_min[base_f] = 86
+            larguras_min[base_f + 1] = 90
+            larguras_min[base_f + 2] = 74
+            larguras_min[base_f + 3] = 100
+            larguras_max = {0: 255, 1: 185}
 
         ajustar_colunas_tabela(
             self.tabela_matriz,
@@ -587,16 +604,16 @@ class TabRelatorioWidget(QWidget):
 
     def _construir_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
 
         # Card 1: Ações de geração e resumo
         card_top = QFrame()
         card_top.setProperty("class", "Card")
         grid_top = QGridLayout(card_top)
-        grid_top.setContentsMargins(14, 12, 14, 12)
+        grid_top.setContentsMargins(14, 9, 14, 9)
         grid_top.setHorizontalSpacing(14)
-        grid_top.setVerticalSpacing(8)
+        grid_top.setVerticalSpacing(4)
 
         lbl_t = QLabel("Apuração de Presenças e Planilha Excel")
         lbl_t.setProperty("class", "SectionHeader")
@@ -621,7 +638,7 @@ class TabRelatorioWidget(QWidget):
         grid_btns = QGridLayout()
         grid_btns.setContentsMargins(0, 0, 0, 0)
         grid_btns.setHorizontalSpacing(8)
-        grid_btns.setVerticalSpacing(8)
+        grid_btns.setVerticalSpacing(5)
         grid_btns.addWidget(self.btn_abrir_excel, 0, 0)
         grid_btns.addWidget(self.btn_salvar_copia, 0, 1)
         grid_btns.addWidget(self.btn_gerar, 1, 0, 1, 2)
@@ -638,7 +655,7 @@ class TabRelatorioWidget(QWidget):
         card_matriz = QFrame()
         card_matriz.setProperty("class", "Card")
         mat_v = QVBoxLayout(card_matriz)
-        mat_v.setContentsMargins(14, 12, 14, 12)
+        mat_v.setContentsMargins(14, 9, 14, 9)
         self.painel_matriz = _PainelMatrizPresencas(permitir_expandir=True)
         self.painel_matriz.celula_duplo_clique.connect(
             lambda r, c: self._ao_duplo_clique_no_painel(self.painel_matriz, r, c, parent_widget=self)

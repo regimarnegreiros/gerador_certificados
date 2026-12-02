@@ -105,6 +105,9 @@ class LogPanelWidget(QFrame):
     def registrar_log(self, nivel: str, mensagem: str) -> None:
         prefixo = _PREFIXOS_NIVEL.get(nivel.lower(), "[LOG]")
         self.txt_logs.appendPlainText(f"{prefixo} {mensagem}")
+        if nivel.lower() == "sucesso" and not self.progress_bar.isVisible():
+            self.lbl_status.setStyleSheet(f"font-weight: 600; color: {COR_SUCESSO};")
+            self.lbl_status.setText(mensagem)
 
     def finalizar_tarefa(self, mensagem: str, erro: bool = False, cancelado: bool = False) -> None:
         self.lbl_status.setText(mensagem)

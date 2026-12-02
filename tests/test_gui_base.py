@@ -516,6 +516,8 @@ class TestGuiBase(unittest.TestCase):
 
             # 4. Aba 5: Teste Outlook + Disparo em Lote com mock COM Outlook
             self.assertEqual(janela.tab_emails.cmb_participante_teste.count(), 2)
+            self.assertEqual(janela.tab_emails.tabela_envio.rowCount(), 2)
+            self.assertEqual(janela.tab_emails.tabela_envio.item(0, 2).text(), "PRONTO")
             self.assertTrue(janela.tab_emails.btn_enviar_todos.isEnabled())
             self.assertTrue(janela.tab_emails.btn_teste_outlook.isEnabled())
 
@@ -1447,12 +1449,17 @@ class TestGuiBase(unittest.TestCase):
         # 1. Critérios de Aprovação e E-mails Ignorados ficam em cards distintos na mesma aba
         self.assertIsNot(tab.card_criterios, tab.card_ignorados)
         self.assertIs(tab.spin_pct_carga.parentWidget(), tab.card_criterios)
-        self.assertIs(tab.lbl_explicacao_criterios.parentWidget(), tab.card_criterios)
-        self.assertTrue(tab.lbl_explicacao_criterios.isVisibleTo(tab.card_criterios))
-        txt_exp = tab.lbl_explicacao_criterios.text()
-        self.assertIn("Carga mínima", txt_exp)
-        self.assertIn("Frequência mínima", txt_exp)
-        self.assertIn("Permanência mínima/encontro", txt_exp)
+        for lbl_exp, trecho in (
+            (tab.lbl_exp_carga, "carga horária"),
+            (tab.lbl_exp_freq, "encontros"),
+            (tab.lbl_exp_perm, "reunião"),
+        ):
+            self.assertIs(lbl_exp.parentWidget(), tab.card_criterios)
+            self.assertTrue(lbl_exp.isVisibleTo(tab.card_criterios))
+            self.assertIn(trecho, lbl_exp.text().lower())
+        self.assertLess(tab.spin_pct_carga.y(), tab.lbl_exp_carga.y())
+        self.assertLess(tab.spin_pct_encontros.y(), tab.lbl_exp_freq.y())
+        self.assertLess(tab.spin_tempo_min.y(), tab.lbl_exp_perm.y())
         self.assertIs(tab.txt_ignorar_emails.parentWidget(), tab.card_ignorados)
         self.assertLess(tab.card_gerais.y(), tab.card_criterios.y())
         self.assertLess(tab.card_criterios.y(), tab.card_ignorados.y())
@@ -1774,7 +1781,139 @@ class TestGuiBase(unittest.TestCase):
         self.assertEqual(tab.tabela.rowCount(), 3)
         self.assertEqual(tab.lbl_contagem.text(), "(3 de 12 exibidos)")
         self.assertIsNone(tab._dlg_expandido)
+
+        # Em janelas largas/maximizadas, a soma das colunas preenche toda a largura útil sem sobra à direita
+        tab.resize(1560, 760)
+        tab.show()
+        self.app.processEvents()
+        self.app.processEvents()
+        soma_cols = sum(tab.tabela.columnWidth(c) for c in range(tab.tabela.columnCount()))
+        self.assertGreaterEqual(soma_cols, tab.tabela.viewport().width() - 2)
         tab.close()
+
+    def test_tab_emails_expandir_visualizacao_e_busca_disparo_massa(self):
+        from core.app_paths import obter_pasta_saida_curso
+        from core.cursos_repo import criar_curso
+        from gui.tabs.tab_emails import TabEmailsWidget, _DialogEnvioExpandido
+
+        raiz = self.temp_dir / "dados_emails_expandido"
+        pasta_curso, cfg = criar_curso("Curso Envio Ampliado", raiz=raiz)
+        pasta_saida = obter_pasta_saida_curso(pasta_curso)
+        pasta_rel = pasta_saida / "relatorio_presencas"
+        pasta_pdf = pasta_saida / "certificados_pdf"
+        pasta_rel.mkdir(parents=True, exist_ok=True)
+        pasta_pdf.mkdir(parents=True, exist_ok=True)
+
+        pd.DataFrame({
+            "Nome": ["Alice Oliveira", "Bruno Santos", "Camila Costa"],
+            "UORG": ["SGP", "DIF", "SRM"],
+            "Email": ["alice@anm.gov.br", "", "camila@anm.gov.br"],
+            "Presenças": ["4", "4", "4"],
+            "CH Total": ["16h", "16h", "16h"],
+            "Apto por CH": ["APTO", "APTO", "APTO"],
+        }).to_excel(pasta_rel / "relatorio.xlsx", index=False)
+        (pasta_pdf / "CERT_ALICE_OLIVEIRA.pdf").write_text("pdf", encoding="utf-8")
+
+        tab = TabEmailsWidget(executar_worker_fn=lambda *a, **k: None)
+        self.assertFalse(tab.btn_expandir.isEnabled())
+        tab.carregar_curso(pasta_curso, cfg)
+        self.assertTrue(tab.btn_expandir.isEnabled())
+        self.assertEqual(tab.tabela_envio.rowCount(), 3)
+        self.assertEqual(tab.lbl_contagem_envio.text(), "(3 destinatário(s))")
+        self.assertEqual(tab.tabela_envio.item(0, 2).text(), "PRONTO")
+        self.assertEqual(tab.tabela_envio.item(1, 2).text(), "SEM E-MAIL")
+        self.assertEqual(tab.tabela_envio.item(2, 2).text(), "SEM PDF")
+
+        # Filtra "Pendências / Falhas" e busca "Bruno" antes de expandir
+        tab.cmb_filtro_envio.setCurrentIndex(2)
+        self.assertEqual(tab.tabela_envio.rowCount(), 2)
+        tab.txt_busca_envio.setText("Bruno")
+        self.assertEqual(tab.tabela_envio.rowCount(), 1)
+        self.assertEqual(tab.lbl_contagem_envio.text(), "(1 de 3 exibidos)")
+
+        def _fake_exec_exp(dlg_self):
+            self.assertEqual(dlg_self.painel.cmb_filtro.currentIndex(), 2)
+            self.assertEqual(dlg_self.painel.txt_busca.text(), "Bruno")
+            self.assertEqual(dlg_self.painel.tabela_envio.rowCount(), 1)
+            self.assertTrue(dlg_self.painel.btn_enviar_todos.isEnabled())
+            dlg_self.painel.cmb_filtro.setCurrentIndex(1)
+            dlg_self.painel.txt_busca.setText("")
+            return 1
+
+        with patch.object(_DialogEnvioExpandido, "exec", _fake_exec_exp):
+            tab.btn_expandir.click()
+
+        self.assertEqual(tab.cmb_filtro_envio.currentIndex(), 1)
+        self.assertEqual(tab.txt_busca_envio.text(), "")
+        self.assertEqual(tab.tabela_envio.rowCount(), 1)
+        self.assertEqual(tab.tabela_envio.item(0, 0).text(), "Alice Oliveira")
+        self.assertIsNone(tab._dlg_expandido)
+        tab.close()
+
+    def test_botoes_salvar_feedback_visual_tab_config_e_tab_emails(self):
+        from core.cursos_repo import criar_curso, salvar_curso
+
+        raiz = self.temp_dir / "dados_save_feedback"
+        pasta_curso, cfg = criar_curso("Curso Teste Feedback Salvar", raiz=raiz)
+        cfg.carga_horaria = 12
+        cfg.data_inicio = "10/08/2026"
+        cfg.data_fim = "12/08/2026"
+        cfg.data_emissao = "12/08/2026"
+        salvar_curso(pasta_curso, cfg)
+
+        janela = MainWindow(raiz_dados=raiz, auto_verificar_com=False)
+        janela._carregar_lista_cursos(id_preferido=pasta_curso.name)
+        janela.show()
+        self.app.processEvents()
+
+        # Estado inicial limpo na Aba 2
+        cfg_tab = janela.tab_config
+        self.assertEqual(cfg_tab.btn_salvar.objectName(), "SuccessOutlineButton")
+        self.assertEqual(cfg_tab.btn_salvar.text(), "Salvar Configurações")
+        self.assertTrue(cfg_tab.lbl_feedback_salvar.isHidden())
+
+        # Ao editar campo de critérios ou custo, acende pendente ('sujo')
+        cfg_tab.spin_pct_carga.setValue(80)
+        self.assertEqual(cfg_tab.btn_salvar.objectName(), "SuccessSolidButton")
+        self.assertIn("*", cfg_tab.btn_salvar.text())
+        self.assertFalse(cfg_tab.lbl_feedback_salvar.isHidden())
+        self.assertEqual(cfg_tab.lbl_feedback_salvar.property("estado"), "sujo")
+        self.assertIn("Alterações não salvas", cfg_tab.lbl_feedback_salvar.text())
+
+        # Ao clicar em salvar, o indicativo de pendência some imediatamente e exibe confirmação breve '✓ Salvo!'
+        cfg_tab.btn_salvar.click()
+        self.assertEqual(cfg_tab.btn_salvar.text(), "✓ Salvo!")
+        self.assertEqual(cfg_tab.btn_salvar.objectName(), "SuccessSolidButton")
+        self.assertTrue(cfg_tab.lbl_feedback_salvar.isHidden())
+        self.assertIn("salvas", janela.log_panel.lbl_status.text().lower())
+
+        # Ao expirar flash temporário, volta ao estado limpo tradicional sem horário ou badge residual
+        cfg_tab._ctrl_salvar._ao_expirar_flash()
+        self.assertEqual(cfg_tab.btn_salvar.text(), "Salvar Configurações")
+        self.assertEqual(cfg_tab.btn_salvar.objectName(), "SuccessOutlineButton")
+        self.assertTrue(cfg_tab.lbl_feedback_salvar.isHidden())
+
+        # Mesmo comportamento na Aba 5 (Salvar Mensagem)
+        em_tab = janela.tab_emails
+        janela.tabs.setCurrentIndex(4)
+        self.assertEqual(em_tab.btn_salvar_email.objectName(), "SuccessOutlineButton")
+        self.assertTrue(em_tab.lbl_feedback_salvar.isHidden())
+
+        em_tab.txt_assunto_email.setText("Certificado Especial - {CURSO}")
+        self.assertEqual(em_tab.btn_salvar_email.objectName(), "SuccessSolidButton")
+        self.assertEqual(em_tab.lbl_feedback_salvar.property("estado"), "sujo")
+        self.assertIn("Alterações não salvas", em_tab.lbl_feedback_salvar.text())
+
+        em_tab.btn_salvar_email.click()
+        self.assertEqual(em_tab.btn_salvar_email.text(), "✓ Salvo!")
+        self.assertTrue(em_tab.lbl_feedback_salvar.isHidden())
+        self.assertIn("salvos", janela.log_panel.lbl_status.text().lower())
+
+        em_tab._ctrl_salvar_email._ao_expirar_flash()
+        self.assertEqual(em_tab.btn_salvar_email.text(), "Salvar Mensagem")
+        self.assertEqual(em_tab.btn_salvar_email.objectName(), "SuccessOutlineButton")
+        self.assertTrue(em_tab.lbl_feedback_salvar.isHidden())
+        janela.close()
 
 
 if __name__ == "__main__":

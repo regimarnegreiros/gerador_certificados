@@ -49,7 +49,7 @@ from core.diagnostico import (
 from core.emails import localizar_certificado_pdf
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import ajustar_colunas_tabela, criar_botoes_acao_tabela
+from gui.theme import TabelaResponsiva, ajustar_colunas_tabela, criar_botoes_acao_tabela, repolish_widget
 from gui.widgets.diagnostico_dialog import BannerDiagnosticoWidget, exibir_bloqueios_se_houver
 from gui.workers import BaseTaskWorker
 
@@ -69,6 +69,7 @@ class _PainelTabelaCertificados(QWidget):
         self._df_aptos: pd.DataFrame = pd.DataFrame()
         self._df_nao_aptos: pd.DataFrame = pd.DataFrame()
         self._bloqueando_estado = False
+        self._ajustando_tabela = False
         self._construir_ui()
 
     def _construir_ui(self) -> None:
@@ -123,7 +124,7 @@ class _PainelTabelaCertificados(QWidget):
         lbl_dica.setWordWrap(True)
         v.addWidget(lbl_dica)
 
-        self.tabela = QTableWidget(0, 7)
+        self.tabela = TabelaResponsiva(0, 7)
         self.tabela.setHorizontalHeaderLabels([
             "Nome",
             "UORG",
@@ -138,18 +139,26 @@ class _PainelTabelaCertificados(QWidget):
         self.tabela.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tabela.verticalHeader().setVisible(False)
         self.tabela.cellDoubleClicked.connect(self._ao_duplo_clique_linha)
+        self.tabela.redimensionada.connect(self.ajustar_tabela)
         self.ajustar_tabela()
         v.addWidget(self.tabela, 1)
 
     def ajustar_tabela(self) -> None:
-        ajustar_colunas_tabela(
-            self.tabela,
-            larguras_minimas={0: 155, 1: 68, 2: 145, 3: 74, 4: 74, 5: 76, 6: 142},
-            larguras_maximas={1: 95, 2: 185, 3: 88, 4: 88, 5: 90, 6: 154},
-            col_expandir=0,
-            altura_linha=38,
-            esticar_ultima=False,
-        )
+        if self._ajustando_tabela or not shiboken6.isValid(self) or not shiboken6.isValid(self.tabela):
+            return
+        self._ajustando_tabela = True
+        try:
+            ajustar_colunas_tabela(
+                self.tabela,
+                larguras_minimas={0: 170, 1: 78, 2: 175, 3: 82, 4: 82, 5: 82, 6: 146},
+                larguras_maximas={1: 135, 2: 320, 3: 98, 4: 98, 5: 100, 6: 160},
+                col_expandir=0,
+                altura_linha=34,
+                esticar_ultima=False,
+                pesos_expansao={0: 0.55, 2: 0.35, 1: 0.10},
+            )
+        finally:
+            self._ajustando_tabela = False
 
     def _ao_alterar_filtro(self, *_args) -> None:
         if not self._bloqueando_estado:
@@ -398,8 +407,8 @@ class TabCertificadosWidget(QWidget):
 
     def _construir_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
 
         self.banner_diagnostico = BannerDiagnosticoWidget(self, ocultar_quando_ok=True)
         self.banner_diagnostico.solicitar_acao.connect(self.solicitar_teste_ambiente.emit)
@@ -409,41 +418,39 @@ class TabCertificadosWidget(QWidget):
         # Card 1: Geração unificada (individuais + PPTX único + PDF único)
         card_op = QFrame()
         card_op.setProperty("class", "Card")
-        op_v = QVBoxLayout(card_op)
-        op_v.setContentsMargins(14, 12, 14, 12)
-        op_v.setSpacing(6)
+        op_h = QHBoxLayout(card_op)
+        op_h.setContentsMargins(14, 9, 14, 9)
+        op_h.setSpacing(12)
 
+        op_info = QVBoxLayout()
+        op_info.setSpacing(3)
         lbl_op = QLabel("Emissão de Certificados (PDFs Individuais + PowerPoint + PDF Único)")
         lbl_op.setProperty("class", "SectionHeader")
-        op_v.addWidget(lbl_op)
-
         lbl_desc = QLabel(
-            "Gera em uma única etapa os certificados individuais em PDF de todos os aptos, "
-            "o PowerPoint único (.pptx/.pptm) e o PDF único consolidado para conferência e envio."
+            "Gera em uma única etapa os PDFs individuais dos aptos e os arquivos únicos consolidados (.pptx e .pdf)."
         )
         lbl_desc.setProperty("class", "MutedText")
         lbl_desc.setWordWrap(True)
-        op_v.addWidget(lbl_desc)
-
-        barra_exec = QHBoxLayout()
         self.lbl_resumo_aptos = QLabel("Gere o relatório de presenças na Aba 3 para visualizar os aptos.")
         self.lbl_resumo_aptos.setProperty("class", "MutedText")
+        op_info.addWidget(lbl_op)
+        op_info.addWidget(lbl_desc)
+        op_info.addWidget(self.lbl_resumo_aptos)
 
         self.btn_executar = QPushButton("Gerar Certificados")
         self.btn_executar.setObjectName("PrimaryButton")
         self.btn_executar.clicked.connect(self.acao_executar)
 
-        barra_exec.addWidget(self.lbl_resumo_aptos, 1)
-        barra_exec.addWidget(self.btn_executar)
-        op_v.addLayout(barra_exec)
+        op_h.addLayout(op_info, 1)
+        op_h.addWidget(self.btn_executar, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(card_op)
 
         # Card 2: Conferência de participantes + acesso individual
         card_tab = QFrame()
         card_tab.setProperty("class", "Card")
         tab_v = QVBoxLayout(card_tab)
-        tab_v.setContentsMargins(14, 12, 14, 12)
-        tab_v.setSpacing(8)
+        tab_v.setContentsMargins(14, 9, 14, 9)
+        tab_v.setSpacing(6)
 
         self.painel_tabela = _PainelTabelaCertificados(permitir_expandir=True)
         self.painel_tabela.visualizar_solicitado.connect(self._visualizar_certificado_individual)
@@ -463,13 +470,27 @@ class TabCertificadosWidget(QWidget):
         card_saida = QFrame()
         card_saida.setProperty("class", "Card")
         sai_v = QVBoxLayout(card_saida)
-        sai_v.setContentsMargins(14, 10, 14, 10)
-        sai_v.setSpacing(8)
+        sai_v.setContentsMargins(14, 8, 14, 8)
+        sai_v.setSpacing(6)
 
+        topo_sai = QHBoxLayout()
+        topo_sai.setSpacing(8)
         self.lbl_saidas = QLabel("Nenhum certificado gerado ainda.")
         self.lbl_saidas.setProperty("class", "MutedText")
         self.lbl_saidas.setWordWrap(True)
-        sai_v.addWidget(self.lbl_saidas)
+
+        self.chip_pdf_junto = QLabel("PDF único: Pendente")
+        self.chip_pdf_junto.setObjectName("OutputStatusChip")
+        self.chip_pdf_junto.setProperty("nivel", "PENDENTE")
+
+        self.chip_ppt_junto = QLabel("PPTX único: Pendente")
+        self.chip_ppt_junto.setObjectName("OutputStatusChip")
+        self.chip_ppt_junto.setProperty("nivel", "PENDENTE")
+
+        topo_sai.addWidget(self.lbl_saidas, 1)
+        topo_sai.addWidget(self.chip_pdf_junto)
+        topo_sai.addWidget(self.chip_ppt_junto)
+        sai_v.addLayout(topo_sai)
 
         sai_h = QHBoxLayout()
         sai_h.setSpacing(8)
@@ -548,11 +569,17 @@ class TabCertificadosWidget(QWidget):
         self.btn_abrir_ppt.setEnabled(self._caminho_ppt_junto is not None)
         self.btn_salvar_ppt.setEnabled(self._caminho_ppt_junto is not None)
 
-        self.lbl_saidas.setText(
-            f"Arquivos gerados — PDFs individuais: {len(pdfs_ind)}  |  "
-            f"PDF único: {'Sim' if self._caminho_pdf_junto else 'Não'}  |  "
-            f"PPTX único: {'Sim' if self._caminho_ppt_junto else 'Não'}"
-        )
+        self.lbl_saidas.setText(f"Arquivos gerados — PDFs individuais: {len(pdfs_ind)}")
+
+        tem_pdf_junto = self._caminho_pdf_junto is not None
+        self.chip_pdf_junto.setText("✓ PDF único pronto" if tem_pdf_junto else "PDF único: pendente")
+        self.chip_pdf_junto.setProperty("nivel", "OK" if tem_pdf_junto else "PENDENTE")
+        repolish_widget(self.chip_pdf_junto)
+
+        tem_ppt_junto = self._caminho_ppt_junto is not None
+        self.chip_ppt_junto.setText("✓ PPTX único pronto" if tem_ppt_junto else "PPTX único: pendente")
+        self.chip_ppt_junto.setProperty("nivel", "OK" if tem_ppt_junto else "PENDENTE")
+        repolish_widget(self.chip_ppt_junto)
 
     def _obter_pasta_pdf(self) -> Optional[Path]:
         if self._pasta_curso is None:

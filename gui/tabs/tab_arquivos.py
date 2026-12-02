@@ -141,13 +141,18 @@ class TabArquivosWidget(QWidget):
         enc_layout.addLayout(topo_enc)
 
         lote_enc = QHBoxLayout()
+        lote_enc.setSpacing(6)
         lbl_lote = QLabel("Aplicar horário em lote:")
         lbl_lote.setProperty("class", "MutedText")
-        self.txt_todos_ini = CampoHorarioWidget(placeholder="HH:MM (ex: 08:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
-        self.txt_todos_ini.setFixedWidth(155)
+        lbl_lote_ini = QLabel("Início:")
+        lbl_lote_ini.setProperty("class", "MutedText")
+        self.txt_todos_ini = CampoHorarioWidget(placeholder="HH:MM (08:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
+        self.txt_todos_ini.setFixedWidth(148)
         self.txt_todos_ini.textChanged.connect(self._atualizar_estado_lote)
-        self.txt_todos_fim = CampoHorarioWidget(placeholder="HH:MM (ex: 12:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
-        self.txt_todos_fim.setFixedWidth(155)
+        lbl_lote_fim = QLabel("Fim:")
+        lbl_lote_fim.setProperty("class", "MutedText")
+        self.txt_todos_fim = CampoHorarioWidget(placeholder="HH:MM (12:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
+        self.txt_todos_fim.setFixedWidth(148)
         self.txt_todos_fim.textChanged.connect(self._atualizar_estado_lote)
 
         self.btn_aplicar_todos = QPushButton("Aplicar a todos")
@@ -155,7 +160,10 @@ class TabArquivosWidget(QWidget):
         self.btn_aplicar_todos.clicked.connect(self._ao_aplicar_todos)
 
         lote_enc.addWidget(lbl_lote)
+        lote_enc.addWidget(lbl_lote_ini)
         lote_enc.addWidget(self.txt_todos_ini)
+        lote_enc.addSpacing(4)
+        lote_enc.addWidget(lbl_lote_fim)
         lote_enc.addWidget(self.txt_todos_fim)
         lote_enc.addWidget(self.btn_aplicar_todos)
         lote_enc.addStretch(1)
@@ -313,6 +321,7 @@ class TabArquivosWidget(QWidget):
                 btn_wrap = criar_botao_acao_tabela(
                     "Remover",
                     lambda _chk=False, arq_nome=enc.arquivo: self._ao_remover_presenca(arq_nome),
+                    object_name="TableDangerHoverButton",
                 )
                 self.tabela_encontros.setCellWidget(row, 6, btn_wrap)
 

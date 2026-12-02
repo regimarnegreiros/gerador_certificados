@@ -125,7 +125,7 @@ class CampoHorarioWidget(QWidget):
         assets = _resolver_pasta_assets_gui()
         self.btn_subir = QToolButton(setas)
         self.btn_subir.setObjectName("HorarioSpinUp")
-        self.btn_subir.setFixedSize(20, 14 if compacto else 15)
+        self.btn_subir.setFixedSize(17, 13 if compacto else 14)
         self.btn_subir.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_subir.setToolTip("Aumentar 15 minutos")
         self.btn_subir.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -133,14 +133,14 @@ class CampoHorarioWidget(QWidget):
         ico_up = assets / "arrow_up.png"
         if ico_up.exists():
             self.btn_subir.setIcon(QIcon(str(ico_up)))
-            self.btn_subir.setIconSize(QSize(9, 9))
+            self.btn_subir.setIconSize(QSize(8, 8))
         else:
             self.btn_subir.setText("▲")
         self.btn_subir.clicked.connect(lambda: self._ao_clicar_seta(1))
 
         self.btn_descer = QToolButton(setas)
         self.btn_descer.setObjectName("HorarioSpinDown")
-        self.btn_descer.setFixedSize(20, 14 if compacto else 15)
+        self.btn_descer.setFixedSize(17, 13 if compacto else 14)
         self.btn_descer.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_descer.setToolTip("Diminuir 15 minutos")
         self.btn_descer.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -148,7 +148,7 @@ class CampoHorarioWidget(QWidget):
         ico_dn = assets / "arrow_down.png"
         if ico_dn.exists():
             self.btn_descer.setIcon(QIcon(str(ico_dn)))
-            self.btn_descer.setIconSize(QSize(9, 9))
+            self.btn_descer.setIconSize(QSize(8, 8))
         else:
             self.btn_descer.setText("▼")
         self.btn_descer.clicked.connect(lambda: self._ao_clicar_seta(-1))

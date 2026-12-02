@@ -76,7 +76,7 @@ class DropZoneWidget(QFrame):
         self.btn_limpar: Optional[QPushButton] = None
         if permitir_limpar:
             self.btn_limpar = QPushButton("Remover")
-            self.btn_limpar.setObjectName("DangerButton")
+            self.btn_limpar.setObjectName("TableDangerHoverButton")
             self.btn_limpar.setVisible(False)
             self.btn_limpar.clicked.connect(self.limpar_solicitado.emit)
             acoes_box.addWidget(self.btn_limpar)
@@ -88,9 +88,10 @@ class DropZoneWidget(QFrame):
         self.style().polish(self)
 
     def definir_carregado(self, texto_status: str) -> None:
-        """Atualiza visual para estado carregado (verde) com resumo do arquivo."""
+        """Atualiza visual para estado carregado (destaque verde) com resumo do arquivo."""
         self.setProperty("state", "loaded")
-        self.lbl_status.setText(texto_status)
+        texto = texto_status if texto_status.startswith("✓") else f"✓ {texto_status}"
+        self.lbl_status.setText(texto)
         self.lbl_status.setStyleSheet("color: #168821; font-size: 8.5pt; font-weight: 600; background: transparent; border: none;")
         if self.btn_limpar is not None:
             self.btn_limpar.setVisible(True)

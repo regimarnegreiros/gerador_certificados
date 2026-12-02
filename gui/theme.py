@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from typing import Dict, Optional
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QPushButton,
     QSizePolicy,
     QSpinBox,
@@ -133,7 +134,7 @@ QListWidget#CourseList {{
     outline: none;
 }}
 QListWidget#CourseList::item {{
-    padding: 8px 10px;
+    padding: 7px 10px;
     border-bottom: 1px solid #EEF2F6;
     color: {COR_TEXTO};
 }}
@@ -236,7 +237,7 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QTimeEdit, QComb
     selection-color: #FFFFFF;
 }}
 QSpinBox, QDoubleSpinBox, QTimeEdit {{
-    padding-right: 24px;
+    padding-right: 20px;
 }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTimeEdit:focus, QComboBox:focus {{
     border: 1px solid {COR_AZUL_PRIMARIO};
@@ -343,7 +344,7 @@ QCalendarWidget QAbstractItemView:disabled {{
 QSpinBox::up-button, QDoubleSpinBox::up-button, QTimeEdit::up-button {{
     subcontrol-origin: border;
     subcontrol-position: top right;
-    width: 22px;
+    width: 18px;
     background-color: #F1F5F9;
     border-left: 1px solid {COR_BORDA};
     border-bottom: 1px solid {COR_BORDA};
@@ -358,7 +359,7 @@ QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed, QTimeEdit::up-bu
 QSpinBox::down-button, QDoubleSpinBox::down-button, QTimeEdit::down-button {{
     subcontrol-origin: border;
     subcontrol-position: bottom right;
-    width: 22px;
+    width: 18px;
     background-color: #F1F5F9;
     border-left: 1px solid {COR_BORDA};
     border-bottom-right-radius: 3px;
@@ -371,13 +372,13 @@ QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed, QTimeEdit::d
 }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QTimeEdit::up-arrow {{
     image: url("{seta_cima}");
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
 }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QTimeEdit::down-arrow {{
     image: url("{seta_baixo}");
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
 }}
 
 /* ComboBox seta e lista suspensa */
@@ -462,6 +463,67 @@ QPushButton#PrimaryButton:disabled {{
     border-color: #CBD5E1;
     color: #64748B;
 }}
+QPushButton#SuccessOutlineButton {{
+    background-color: #ECFDF5;
+    border: 1px solid {COR_SUCESSO};
+    color: {COR_SUCESSO};
+}}
+QPushButton#SuccessOutlineButton:hover {{
+    background-color: #D1FAE5;
+}}
+QPushButton#SuccessOutlineButton:disabled {{
+    background-color: #F8FAFC;
+    border-color: #E2E8F0;
+    color: #94A3B8;
+}}
+QPushButton#SuccessSolidButton {{
+    background-color: {COR_SUCESSO};
+    border: 1px solid {COR_SUCESSO};
+    color: #FFFFFF;
+}}
+QPushButton#SuccessSolidButton:hover {{
+    background-color: #13701C;
+    border-color: #13701C;
+}}
+QPushButton#SuccessSolidButton:disabled {{
+    background-color: #CBD5E1;
+    border-color: #CBD5E1;
+    color: #64748B;
+}}
+QLabel#SaveFeedbackLabel {{
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+QLabel#SaveFeedbackLabel[estado="salvo"] {{
+    background-color: {COR_SUCESSO_FUNDO};
+    color: {COR_SUCESSO};
+    border: 1px solid #9AE6B4;
+}}
+QLabel#SaveFeedbackLabel[estado="sujo"] {{
+    background-color: {COR_AVISO_FUNDO};
+    color: {COR_AVISO};
+    border: 1px solid #F6AD55;
+}}
+QLabel#SaveFeedbackLabel[estado="limpo"] {{
+    background-color: #F1F5F9;
+    color: {COR_TEXTO_SUAVE};
+    border: 1px solid {COR_BORDA};
+}}
+QPushButton#TagChipButton {{
+    background-color: #EFF6FF;
+    border: 1px solid #BFDBFE;
+    border-radius: 11px;
+    color: {COR_AZUL_PRIMARIO};
+    padding: 3px 10px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+QPushButton#TagChipButton:hover {{
+    background-color: #DBEAFE;
+    border-color: #93C5FD;
+}}
 QPushButton#DangerButton {{
     background-color: {COR_SUPERFICIE};
     border: 1px solid #FCA5A5;
@@ -481,6 +543,20 @@ QPushButton#TableDangerButton {{
 }}
 QPushButton#TableDangerButton:hover {{
     background-color: {COR_ERRO_FUNDO};
+}}
+QPushButton#TableDangerHoverButton {{
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid {COR_BORDA};
+    border-radius: 4px;
+    color: {COR_TEXTO_SUAVE};
+    padding: 2px 10px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+QPushButton#TableDangerHoverButton:hover {{
+    background-color: {COR_ERRO_FUNDO};
+    border-color: #FCA5A5;
+    color: {COR_ERRO};
 }}
 QPushButton#TablePrimaryButton {{
     background-color: #EFF6FF;
@@ -545,6 +621,9 @@ QTableWidget, QTableView {{
     selection-color: {COR_AZUL_MARINHO};
     color: {COR_TEXTO};
 }}
+QTableWidget::item, QTableView::item {{
+    padding: 2px 10px;
+}}
 QTableView#FrozenTableColumn {{
     border: none;
     border-right: 2px solid #94A3B8;
@@ -569,8 +648,9 @@ QFrame#DropZone {{
     border-radius: 6px;
 }}
 QFrame#DropZone[state="loaded"] {{
-    background-color: {COR_SUCESSO_FUNDO};
-    border: 1px solid {COR_SUCESSO};
+    background-color: {COR_SUPERFICIE};
+    border: 1px solid #BBF7D0;
+    border-left: 4px solid {COR_SUCESSO};
 }}
 QFrame#DropZone[dragging="true"] {{
     background-color: #E8F0FE;
@@ -609,12 +689,13 @@ QProgressBar::chunk {{
     background-color: #1C3E7A;
 }}
 #EnvStatusButton[nivel="OK"] {{
-    background-color: #0D2854;
-    border: 1px solid #2B4C7E;
-    color: #CBD5E1;
+    background-color: #0E3A36;
+    border: 1px solid #34D399;
+    color: #ECFDF5;
 }}
 #EnvStatusButton[nivel="OK"]:hover {{
-    background-color: #163A73;
+    background-color: #14524C;
+    border-color: #6EE7B7;
     color: #FFFFFF;
 }}
 #EnvStatusButton[nivel="AVISO"] {{
@@ -667,18 +748,18 @@ QFrame#DiagItemCard[nivel="ERRO"] {{
     border-left: 4px solid {COR_ERRO};
 }}
 
-QLabel#DiagBadge, QLabel#TaskStatusBadge {{
+QLabel#DiagBadge, QLabel#TaskStatusBadge, QLabel#CourseStatusBadge, QLabel#OutputStatusChip {{
     border-radius: 10px;
-    padding: 2px 10px;
+    padding: 3px 10px;
     font-weight: 700;
     font-size: 8pt;
 }}
-QLabel#DiagBadge[nivel="OK"], QLabel#TaskStatusBadge[nivel="OK"] {{
+QLabel#DiagBadge[nivel="OK"], QLabel#TaskStatusBadge[nivel="OK"], QLabel#CourseStatusBadge[nivel="OK"], QLabel#OutputStatusChip[nivel="OK"] {{
     background-color: {COR_SUCESSO_FUNDO};
     color: {COR_SUCESSO};
     border: 1px solid #9AE6B4;
 }}
-QLabel#DiagBadge[nivel="AVISO"], QLabel#TaskStatusBadge[nivel="AVISO"] {{
+QLabel#DiagBadge[nivel="AVISO"], QLabel#TaskStatusBadge[nivel="AVISO"], QLabel#CourseStatusBadge[nivel="AVISO"] {{
     background-color: {COR_AVISO_FUNDO};
     color: {COR_AVISO};
     border: 1px solid #F6AD55;
@@ -687,6 +768,16 @@ QLabel#DiagBadge[nivel="ERRO"], QLabel#TaskStatusBadge[nivel="ERRO"] {{
     background-color: {COR_ERRO_FUNDO};
     color: {COR_ERRO};
     border: 1px solid #FC8181;
+}}
+QLabel#CourseStatusBadge[nivel="INFO"] {{
+    background-color: #EFF6FF;
+    color: {COR_AZUL_PRIMARIO};
+    border: 1px solid #BFDBFE;
+}}
+QLabel#OutputStatusChip[nivel="PENDENTE"] {{
+    background-color: #F1F5F9;
+    color: {COR_TEXTO_SUAVE};
+    border: 1px solid {COR_BORDA};
 }}
 """
 
@@ -734,10 +825,11 @@ def ajustar_colunas_tabela(
     col_expandir: int = 0,
     altura_linha: int = 32,
     esticar_ultima: bool = False,
+    pesos_expansao: Optional[Dict[int, float]] = None,
 ) -> None:
     """
     Ajusta colunas de QTableWidget preservando larguras mínimas legíveis (evita coluna
-    principal esmagada por Stretch em tabelas largas) e habilita rolagem horizontal suave.
+    principal esmagada por Stretch em tabelas largas) e distribui largura excedente no viewport.
     """
     qtd_cols = tabela.columnCount()
     if qtd_cols <= 0:
@@ -761,7 +853,7 @@ def ajustar_colunas_tabela(
     total_larg = 0
     larguras: Dict[int, int] = {}
     for c in range(qtd_cols):
-        w = tabela.columnWidth(c) + 18
+        w = tabela.columnWidth(c) + 22
         w = max(mins.get(c, min_padrao), w)
         if c in maxs:
             w = min(maxs[c], w)
@@ -772,9 +864,36 @@ def ajustar_colunas_tabela(
         if not shiboken6.isValid(tabela) or esticar_ultima:
             return
         larg_vp = tabela.viewport().width()
-        total_atual = sum(tabela.columnWidth(c) for c in range(tabela.columnCount()))
-        if larg_vp > total_atual and 0 <= col_expandir < tabela.columnCount():
-            tabela.setColumnWidth(col_expandir, tabela.columnWidth(col_expandir) + (larg_vp - total_atual))
+        total_atual = sum(larguras.values())
+        if larg_vp <= total_atual:
+            for c, w in larguras.items():
+                if tabela.columnWidth(c) != w:
+                    tabela.setColumnWidth(c, w)
+            return
+
+        extra = larg_vp - total_atual
+        pesos = {
+            c: float(p)
+            for c, p in (pesos_expansao or {col_expandir: 1.0}).items()
+            if 0 <= c < qtd_cols and float(p) > 0.0
+        }
+        if not pesos and 0 <= col_expandir < qtd_cols:
+            pesos = {col_expandir: 1.0}
+        soma_pesos = sum(pesos.values()) or 1.0
+
+        distribuido = 0
+        novas = dict(larguras)
+        cols_peso = list(pesos.keys())
+        for c in cols_peso:
+            parcela = int(extra * (pesos[c] / soma_pesos))
+            novas[c] = larguras[c] + parcela
+            distribuido += parcela
+        if cols_peso and extra > distribuido:
+            novas[cols_peso[0]] += extra - distribuido
+
+        for c, w in novas.items():
+            if tabela.columnWidth(c) != w:
+                tabela.setColumnWidth(c, w)
 
     for c, w in larguras.items():
         tabela.setColumnWidth(c, w)
@@ -784,6 +903,21 @@ def ajustar_colunas_tabela(
             _aplicar_preenchimento_viewport()
         else:
             QTimer.singleShot(0, _aplicar_preenchimento_viewport)
+
+
+class TabelaResponsiva(QTableWidget):
+    """QTableWidget que emite sinal após exibida ou redimensionada horizontalmente."""
+
+    redimensionada = Signal()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self.redimensionada.emit)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event is None or event.oldSize().width() != event.size().width():
+            QTimer.singleShot(0, self.redimensionada.emit)
 
 
 class TabelaAutoExpansivel(QTableWidget):
@@ -944,8 +1078,8 @@ class TabelaMatrizNomeCongelado(QTableWidget):
         hdr_h = hdr.height() if hdr.isVisible() and hdr.height() > 0 else max(30, hdr.sizeHint().height())
         if hdr_h > 0:
             self.view_congelada.horizontalHeader().setFixedHeight(hdr_h)
-        # +2 px compensa a borda direita de 2 px mantendo largura útil exata da coluna 0
-        self.view_congelada.setGeometry(fw, fw, col0_w + 2, hdr_h + vp_h)
+        # Mantém a borda direita de 2 px exatamente no limite da coluna 0 sem invadir a coluna 1
+        self.view_congelada.setGeometry(fw, fw, col0_w, hdr_h + vp_h)
         self.view_congelada.setVisible(True)
         self.view_congelada.raise_()
 
@@ -1084,3 +1218,93 @@ def criar_botao_acao_tabela(
 ) -> QWidget:
     """Retorna container transparente centralizado para um botão dentro de célula de tabela."""
     return criar_botoes_acao_tabela([(texto, callback, object_name)], altura_btn=altura_btn)
+
+
+class ControladorBotaoSalvar(QObject):
+    """Gerencia o indicativo tradicional de alterações pendentes e confirmação breve ao salvar."""
+
+    def __init__(
+        self,
+        botao: QPushButton,
+        label_status: Optional[QLabel],
+        texto_base: str,
+        texto_salvo: str = "✓ Salvo!",
+        duracao_flash_ms: int = 1200,
+        parent: Optional[QObject] = None,
+    ):
+        super().__init__(parent or botao)
+        self.botao = botao
+        self.label_status = label_status
+        self._texto_base = texto_base
+        self._texto_salvo = texto_salvo
+        self._alterado = False
+        self._em_flash = False
+        self._habilitado = True
+
+        self._timer_flash = QTimer(self)
+        self._timer_flash.setSingleShot(True)
+        self._timer_flash.timeout.connect(self._ao_expirar_flash)
+        self._duracao_flash_ms = duracao_flash_ms
+
+        larg_min = max(botao.sizeHint().width() + 14, 155)
+        self.botao.setMinimumWidth(larg_min)
+        if self.label_status is not None:
+            self.label_status.setObjectName("SaveFeedbackLabel")
+            self.label_status.setVisible(False)
+        self._aplicar_visual()
+
+    def definir_alterado(self, alterado: bool, habilitado: Optional[bool] = None) -> None:
+        if habilitado is not None:
+            self._habilitado = bool(habilitado)
+        self._alterado = bool(alterado)
+        if self._alterado and self._em_flash:
+            self._timer_flash.stop()
+            self._em_flash = False
+        self._aplicar_visual()
+
+    def marcar_salvo(self) -> None:
+        self._alterado = False
+        self._em_flash = True
+        self._timer_flash.start(self._duracao_flash_ms)
+        self._aplicar_visual()
+
+    def resetar(self, habilitado: Optional[bool] = None) -> None:
+        if habilitado is not None:
+            self._habilitado = bool(habilitado)
+        self._timer_flash.stop()
+        self._alterado = False
+        self._em_flash = False
+        self._aplicar_visual()
+
+    def _ao_expirar_flash(self) -> None:
+        if not shiboken6.isValid(self) or not shiboken6.isValid(self.botao):
+            return
+        self._em_flash = False
+        self._aplicar_visual()
+
+    def _aplicar_visual(self) -> None:
+        if not shiboken6.isValid(self.botao):
+            return
+        self.botao.setEnabled(self._habilitado)
+
+        if self._em_flash:
+            self.botao.setText(self._texto_salvo)
+            self.botao.setObjectName("SuccessSolidButton")
+        elif self._alterado:
+            self.botao.setText(f"{self._texto_base} *")
+            self.botao.setObjectName("SuccessSolidButton")
+        else:
+            self.botao.setText(self._texto_base)
+            self.botao.setObjectName("SuccessOutlineButton")
+        repolish_widget(self.botao)
+
+        if self.label_status is not None and shiboken6.isValid(self.label_status):
+            if self._alterado:
+                self.label_status.setText("● Alterações não salvas")
+                self.label_status.setProperty("estado", "sujo")
+                self.label_status.setVisible(True)
+            else:
+                self.label_status.setText("")
+                self.label_status.setProperty("estado", "limpo")
+                self.label_status.setVisible(False)
+            repolish_widget(self.label_status)
