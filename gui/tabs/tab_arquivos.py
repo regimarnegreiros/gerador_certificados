@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 import shiboken6
 
-from core.app_paths import obter_pasta_entrada_curso
+from core.app_paths import obter_pasta_convidados_curso
 from core.config import (
     CursoConfig,
     corrigir_horario_automatico,
@@ -244,8 +244,8 @@ class TabArquivosWidget(QWidget):
         self._cfg = cfg
 
         # Estado da lista de convidados
-        pasta_ent = obter_pasta_entrada_curso(pasta_curso)
-        csvs_conv = listar_arquivos_validos(pasta_ent, (".csv",))
+        pasta_conv = obter_pasta_convidados_curso(pasta_curso)
+        csvs_conv = listar_arquivos_validos(pasta_conv, (".csv",))
         if csvs_conv:
             nome_exibir = cfg.convidados_nome_original or csvs_conv[0].name
             self.drop_convidados.definir_carregado(f"Importado: {nome_exibir}")

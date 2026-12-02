@@ -12,6 +12,7 @@ from core.app_paths import (
     localizar_modelo_global,
     obter_caminho_curso_json,
     obter_caminho_servidores_global,
+    obter_pasta_convidados_curso,
     obter_pasta_entrada_curso,
     obter_pasta_global,
     obter_pasta_presencas_curso,
@@ -118,9 +119,12 @@ def validar_estrutura_curso(
 
     # 2. Verifica pastas de entrada do curso
     pasta_entrada = obter_pasta_entrada_curso(diretorio_curso)
+    pasta_convidados = obter_pasta_convidados_curso(diretorio_curso)
     pasta_presencas = obter_pasta_presencas_curso(diretorio_curso)
     if not existe_com_fallback(pasta_entrada):
         erros.append("[ERRO] A pasta 'entrada' do curso não foi encontrada.")
+    if not existe_com_fallback(pasta_convidados):
+        erros.append("[ERRO] A pasta 'entrada/convidados' do curso não foi encontrada.")
     if not existe_com_fallback(pasta_presencas):
         erros.append("[ERRO] A pasta 'entrada/presencas' do curso não foi encontrada.")
 
@@ -158,8 +162,8 @@ def validar_estrutura_curso(
     else:
         arquivos_encontrados["modelo_ppt"] = caminho_modelo
 
-    # 5.2 Lista de convidados (.csv em entrada/)
-    csvs_convidados = listar_arquivos_validos(pasta_entrada, (".csv",))
+    # 5.2 Lista de convidados (.csv em entrada/convidados/)
+    csvs_convidados = listar_arquivos_validos(pasta_convidados, (".csv",))
     if not csvs_convidados:
         erros.append("[ERRO] Lista de convidados (.csv) não foi importada para este curso.")
     else:

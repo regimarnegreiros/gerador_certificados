@@ -113,6 +113,11 @@ def obter_pasta_entrada_curso(diretorio_curso: Path) -> Path:
     return Path(diretorio_curso) / "entrada"
 
 
+def obter_pasta_convidados_curso(diretorio_curso: Path) -> Path:
+    """Retorna a pasta entrada/convidados/ do curso."""
+    return obter_pasta_entrada_curso(diretorio_curso) / "convidados"
+
+
 def obter_pasta_presencas_curso(diretorio_curso: Path) -> Path:
     """Retorna a pasta entrada/presencas/ do curso."""
     return obter_pasta_entrada_curso(diretorio_curso) / "presencas"
@@ -128,6 +133,7 @@ def garantir_estrutura_curso(diretorio_curso: Path) -> Path:
     curso_path = Path(diretorio_curso)
     garantir_diretorio(curso_path)
     garantir_diretorio(obter_pasta_entrada_curso(curso_path))
+    garantir_diretorio(obter_pasta_convidados_curso(curso_path))
     garantir_diretorio(obter_pasta_presencas_curso(curso_path))
     pasta_saida = obter_pasta_saida_curso(curso_path)
     garantir_diretorio(pasta_saida)

@@ -37,6 +37,7 @@ from core.cursos_repo import (
     importar_listas_presenca,
     listar_cursos,
     obter_status_recursos_globais,
+    remover_convidados,
     remover_justificativa,
     remover_lista_presenca,
     salvar_justificativa,
@@ -286,11 +287,13 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertTrue(any("Data de início" in e for e in erros))
 
     def test_validador_pastas_faltantes(self):
-        # Pasta vazia sem estrutura nova (curso.json e entrada/)
+        # Pasta vazia sem estrutura nova (curso.json e entrada/{convidados,presencas})
         with self.assertRaises(ValidationError) as ctx:
             validar_estrutura_curso(self.temp_dir)
         self.assertTrue(any("curso.json" in e for e in ctx.exception.erros))
         self.assertTrue(any("entrada" in e for e in ctx.exception.erros))
+        self.assertTrue(any("entrada/convidados" in e for e in ctx.exception.erros))
+        self.assertTrue(any("entrada/presencas" in e for e in ctx.exception.erros))
 
     def test_validador_detecta_arquivos_office_temporarios(self):
         temp_office = self.temp_dir / "~$planilha.xlsx"
@@ -1682,13 +1685,17 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertTrue(status_g["modelo_disponivel"])
         self.assertEqual(status_g["modelo_nome"], "Certificado_Modelo.pptx")
 
-        # 2. Cria curso e importa convidados + 2 listas de presença com '1. Resumo'
+        # 2. Cria curso e verifica árvore completa incluindo entrada/convidados e entrada/presencas
         pasta_curso, cfg_ini = criar_curso("Curso de Capacitação ANM", raiz=raiz)
         self.assertEqual(cfg_ini.id_curso, f"c_{datetime.now().year}_001")
+        self.assertTrue((pasta_curso / "entrada" / "convidados").is_dir())
+        self.assertTrue((pasta_curso / "entrada" / "presencas").is_dir())
 
         arq_conv = staging / "convidados_oficiais.csv"
         arq_conv.write_text("Relatório\nData\nNome\nALICE <alice@anm.gov.br>\n", encoding="utf-8")
         importar_convidados(pasta_curso, arq_conv)
+        self.assertTrue((pasta_curso / "entrada" / "convidados" / "convidados.csv").is_file())
+        self.assertFalse((pasta_curso / "entrada" / "convidados.csv").exists())
 
         csv1 = staging / "encontro_a.csv"
         csv1.write_text(
@@ -1745,11 +1752,16 @@ class TestGeradorCertificados(unittest.TestCase):
         cfg_sem_j = remover_justificativa(pasta_curso, "ALICE", "alice@anm.gov.br", "encontro_b.csv")
         self.assertEqual(len(cfg_sem_j.justificativas), 0)
 
-        # 5. Listagem e exclusão de curso
+        # 5. Listagem, remoção de convidados e exclusão de curso
         cursos = listar_cursos(raiz=raiz)
         self.assertEqual(len(cursos), 1)
         self.assertTrue(cursos[0]["tem_convidados"])
         self.assertEqual(cursos[0]["qtd_presencas"], 1)
+        cfg_sem_conv = remover_convidados(pasta_curso)
+        self.assertEqual(cfg_sem_conv.convidados_nome_original, "")
+        self.assertFalse((pasta_curso / "entrada" / "convidados" / "convidados.csv").exists())
+        cursos_apos_rem = listar_cursos(raiz=raiz)
+        self.assertFalse(cursos_apos_rem[0]["tem_convidados"])
         excluir_curso(pasta_curso)
         self.assertEqual(len(listar_cursos(raiz=raiz)), 0)
 

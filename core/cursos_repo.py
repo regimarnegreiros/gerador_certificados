@@ -15,8 +15,8 @@ from core.app_paths import (
     obter_caminho_app_config,
     obter_caminho_curso_json,
     obter_caminho_servidores_global,
+    obter_pasta_convidados_curso,
     obter_pasta_cursos,
-    obter_pasta_entrada_curso,
     obter_pasta_global,
     obter_pasta_presencas_curso,
     obter_pasta_saida_curso,
@@ -258,11 +258,11 @@ def listar_cursos(raiz: Optional[Union[str, Path]] = None) -> List[Dict[str, Any
         except Exception:
             continue
 
-        pasta_ent = obter_pasta_entrada_curso(item)
+        pasta_conv = obter_pasta_convidados_curso(item)
         pasta_pres = obter_pasta_presencas_curso(item)
         pasta_saida = obter_pasta_saida_curso(item)
 
-        convidados = listar_arquivos_validos(pasta_ent, (".csv",))
+        convidados = listar_arquivos_validos(pasta_conv, (".csv",))
         presencas = listar_arquivos_validos(pasta_pres, (".csv", ".tsv", ".txt"))
         relatorios = listar_arquivos_validos(pasta_saida / "relatorio_presencas", (".xlsx",))
         pdfs = listar_arquivos_validos(pasta_saida / "certificados_pdf", (".pdf",))
@@ -411,7 +411,7 @@ def sincronizar_encontros_e_autopreencher(
 
 
 def importar_convidados(diretorio_curso: Path, origem: Union[str, Path]) -> CursoConfig:
-    """Importa a lista de convidados (.csv) copiando para entrada/convidados.csv."""
+    """Importa a lista de convidados (.csv) copiando para entrada/convidados/convidados.csv."""
     origem_path = Path(origem)
     if not existe_com_fallback(origem_path) or not origem_path.is_file():
         raise FileNotFoundError(f"Arquivo de convidados não encontrado: {origem_path}")
@@ -421,11 +421,11 @@ def importar_convidados(diretorio_curso: Path, origem: Union[str, Path]) -> Curs
         raise ValueError("A lista de convidados deve estar no formato .csv.")
 
     garantir_estrutura_curso(diretorio_curso)
-    pasta_ent = obter_pasta_entrada_curso(diretorio_curso)
-    for antigo in listar_arquivos_validos(pasta_ent, (".csv",)):
+    pasta_conv = obter_pasta_convidados_curso(diretorio_curso)
+    for antigo in listar_arquivos_validos(pasta_conv, (".csv",)):
         _limpar_arquivo(antigo)
 
-    destino = pasta_ent / "convidados.csv"
+    destino = pasta_conv / "convidados.csv"
     copiar_arquivo_com_fallback(origem_path, destino)
 
     caminho_json = obter_caminho_curso_json(diretorio_curso)
@@ -437,8 +437,8 @@ def importar_convidados(diretorio_curso: Path, origem: Union[str, Path]) -> Curs
 
 def remover_convidados(diretorio_curso: Path) -> CursoConfig:
     """Remove a lista de convidados importada do curso."""
-    pasta_ent = obter_pasta_entrada_curso(diretorio_curso)
-    for arq in listar_arquivos_validos(pasta_ent, (".csv",)):
+    pasta_conv = obter_pasta_convidados_curso(diretorio_curso)
+    for arq in listar_arquivos_validos(pasta_conv, (".csv",)):
         _limpar_arquivo(arq)
 
     caminho_json = obter_caminho_curso_json(diretorio_curso)
@@ -692,8 +692,8 @@ def listar_participantes_conhecidos_curso(
 
     if diretorio_curso is not None and existe_com_fallback(Path(diretorio_curso)):
         curso_path = Path(diretorio_curso)
-        pasta_ent = obter_pasta_entrada_curso(curso_path)
-        for arq_conv in listar_arquivos_validos(pasta_ent, (".csv",)):
+        pasta_conv = obter_pasta_convidados_curso(curso_path)
+        for arq_conv in listar_arquivos_validos(pasta_conv, (".csv",)):
             try:
                 df_conv = ler_convocados(arq_conv)
                 for _, row in df_conv.iterrows():
