@@ -14,7 +14,34 @@ import sys
 diretorio_raiz = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(diretorio_raiz))
 
-from core.config import carregar_variaveis, validar_variaveis, parse_time, ConfigValidationError
+from core.config import (
+    CursoConfig,
+    EncontroConfig,
+    DEFAULT_CORPO_EMAIL,
+    carregar_curso_json,
+    salvar_curso_json,
+    validar_curso_config,
+    migrar_curso_dict,
+    parse_time,
+    ConfigValidationError,
+)
+from core.cursos_repo import (
+    aplicar_horario_para_todos_encontros,
+    atualizar_horario_encontro,
+    calcular_tempo_sugerido_encontro,
+    criar_curso,
+    definir_modelo_global,
+    definir_servidores_global,
+    excluir_curso,
+    importar_convidados,
+    importar_listas_presenca,
+    listar_cursos,
+    obter_status_recursos_globais,
+    remover_convidados,
+    remover_justificativa,
+    remover_lista_presenca,
+    salvar_justificativa,
+)
 from core.validator import validar_estrutura_curso, ValidationError, detectar_arquivos_temporarios
 from core.certificados import (
     periodo_por_extenso,
@@ -34,7 +61,9 @@ from core.presenca import (
     sanitizar_nome_arquivo,
     localizar_coluna_uorg,
     juntar_servidor_presenca,
-    calcular_dias_minimos,
+    aplicar_justificativas,
+    carregar_matriz_presencas,
+    gerar_relatorio,
     calcular_encontros_minimos,
     criar_dados_do_encontro,
     adicionar_encontros_presenca,
@@ -128,10 +157,9 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertEqual(sanitizar_nome_arquivo(":::"), "arquivo")
         self.assertEqual(sanitizar_nome_arquivo(""), "arquivo")
 
-    def test_calcular_dias_minimos(self):
+    def test_calcular_encontros_minimos(self):
         # Curso de 1 encontro com 75% deve exigir 1 encontro de presença (não 0!)
         self.assertEqual(calcular_encontros_minimos(1, 0.75), 1)
-        self.assertEqual(calcular_dias_minimos(1, 0.75), 1)
         # Curso de 2 encontros com 75% exige 2 encontros (1.5 arredonda para cima)
         self.assertEqual(calcular_encontros_minimos(2, 0.75), 2)
         # Curso de 4 encontros com 75% exige 3 encontros
@@ -141,7 +169,7 @@ class TestGeradorCertificados(unittest.TestCase):
         # Sem exigência de presença
         self.assertEqual(calcular_encontros_minimos(1, 0.0), 0)
 
-    def test_aptidao_por_dias_curso_um_dia(self):
+    def test_aptidao_encontros_curso_um_dia(self):
         # Simula relatório com 1 encontro de curso:
         # Pessoa A esteve presente (Presenças = 1)
         # Pessoa B esteve ausente (Presenças = 0)
@@ -153,10 +181,10 @@ class TestGeradorCertificados(unittest.TestCase):
         resultado = adicionar_aptidao(
             relatorio=df_simulado,
             carga_segundos=carga_segundos,
-            quantidade_dias=1,
+            quantidade_encontros=1,
             carga_horaria_horas=2.0,
             percentual_minimo_carga=0.75,
-            percentual_minimo_dias=0.75,
+            percentual_minimo_encontros=0.75,
         )
 
         apto_a = resultado[resultado["Nome"] == "Pessoa A"].iloc[0]
@@ -165,13 +193,11 @@ class TestGeradorCertificados(unittest.TestCase):
         # Pessoa A esteve presente no único encontro -> APTO
         self.assertEqual(apto_a["Apto por Presença"], "APTO")
         self.assertEqual(apto_a["Apto por Encontros"], "APTO")
-        self.assertEqual(apto_a["Apto por Dias"], "APTO")
         self.assertEqual(apto_a["Apto em Ambos"], "APTO")
 
         # Pessoa B NÃO esteve presente -> NÃO APTO
         self.assertEqual(apto_b["Apto por Presença"], "NÃO APTO")
         self.assertEqual(apto_b["Apto por Encontros"], "NÃO APTO")
-        self.assertEqual(apto_b["Apto por Dias"], "NÃO APTO")
         self.assertEqual(apto_b["Apto em Ambos"], "NÃO APTO")
 
     def test_colunas_encontros_e_organizar_colunas(self):
@@ -210,27 +236,24 @@ class TestGeradorCertificados(unittest.TestCase):
             ["Nome", "Encontro 1", "Comparecimento 1"]
         )
 
-    def test_parser_variaveis_valido(self):
-        caminho_var = self.temp_dir / "variaveis.txt"
-        conteudo = """
-        NOME_DO_CURSO = Curso Teste ANM
-        CARGA_HORARIA = 16
-        DATA_INICIO = 10/08/2026
-        DATA_FIM = 14/08/2026
-        LOCAL_EMISSAO = Brasília — DF
-        DATA_EMISSAO = 14/08/2026
-        PERCENTUAL_MINIMO_CARGA = 75%
-        PERCENTUAL_MINIMO_ENCONTROS = 0.75
-        TEMPO_MINIMO_PRESENCA_MINUTOS = 30
-        ASSUNTO_EMAIL = Certificado - {CURSO}
-
-        [INICIO_CORPO_EMAIL]
-        Olá {nome}, segue certificado do curso {CURSO}.
-        [FIM_CORPO_EMAIL]
-        """
-        caminho_var.write_text(conteudo, encoding="utf-8")
-        raw = carregar_variaveis(caminho_var)
-        config = validar_variaveis(raw)
+    def test_config_json_valido_e_salvar_carregar(self):
+        caminho_json = self.temp_dir / "curso.json"
+        cfg_obj = CursoConfig(
+            id_curso="c_2026_001",
+            nome_do_curso="Curso Teste ANM",
+            carga_horaria=16,
+            data_inicio="10/08/2026",
+            data_fim="14/08/2026",
+            data_emissao="14/08/2026",
+            percentual_minimo_carga=0.75,
+            percentual_minimo_encontros=0.75,
+            tempo_minimo_presenca_minutos=30,
+            assunto_email="Certificado - {CURSO}",
+            corpo_email="Olá {nome}, segue certificado do curso {CURSO}.",
+        )
+        salvar_curso_json(caminho_json, cfg_obj)
+        carregado = carregar_curso_json(caminho_json)
+        config = validar_curso_config(carregado)
 
         self.assertEqual(config["NOME_DO_CURSO"], "Curso Teste ANM")
         self.assertEqual(config["CARGA_HORARIA"], 16)
@@ -238,34 +261,11 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertEqual(config["PERCENTUAL_MINIMO_ENCONTROS"], 0.75)
         self.assertIn("Olá {nome}", config["CORPO_EMAIL"])
 
-    def test_corpo_email_sem_comentarios_indesejados(self):
-        # 1. Testa com o arquivo de template oficial (que possui explicações e divisórias # ---)
-        caminho_template = diretorio_raiz / "templates" / "variaveis_template.txt"
-        config_template = carregar_variaveis(caminho_template)
-        corpo = config_template["CORPO_EMAIL"]
-        self.assertFalse(corpo.startswith("#"))
-        self.assertTrue(corpo.startswith("Prezada(o) {nome},"))
+    def test_corpo_email_padrao_divcam_e_limpeza(self):
+        self.assertIn("DIVCAM", DEFAULT_CORPO_EMAIL)
+        self.assertIn("SGP/ANM", DEFAULT_CORPO_EMAIL)
+        self.assertTrue(DEFAULT_CORPO_EMAIL.startswith("Prezada(o) {nome},"))
 
-        # 2. Testa caso o usuário tenha deixado um comentário acidental dentro de [INICIO_CORPO_EMAIL]
-        caminho_var = self.temp_dir / "variaveis_com_comentario.txt"
-        conteudo = """
-        NOME_DO_CURSO = Curso Teste
-        CARGA_HORARIA = 10
-        DATA_INICIO = 10/08/2026
-        LOCAL_EMISSAO = Brasília
-        DATA_EMISSAO = 10/08/2026
-        [INICIO_CORPO_EMAIL]
-        # ------------------------------------------------------------
-        # CORPO DO E-MAIL
-        Prezada(o) {nome}, seu certificado de {CURSO} está pronto.
-        [FIM_CORPO_EMAIL]
-        """
-        caminho_var.write_text(conteudo, encoding="utf-8")
-        raw = carregar_variaveis(caminho_var)
-        self.assertTrue(raw["CORPO_EMAIL"].startswith("Prezada(o) {nome},"))
-        self.assertNotIn("# ------------------------------------------------------------", raw["CORPO_EMAIL"])
-
-        # 3. Testa função criar_corpo_email diretamente com comentário inicial
         texto_final = criar_corpo_email(
             nome="João",
             template_corpo="# ------------------------------------------------------------\nOlá {nome}, curso {CURSO}!",
@@ -273,25 +273,27 @@ class TestGeradorCertificados(unittest.TestCase):
         )
         self.assertEqual(texto_final, "Olá João, curso Direito!")
 
-    def test_parser_variaveis_erros(self):
+    def test_config_json_erros_validacao(self):
         raw_invalido = {
-            "NOME_DO_CURSO": "",
-            "CARGA_HORARIA": "abc",
-            "DATA_INICIO": "data_errada",
+            "nome_do_curso": "",
+            "carga_horaria": "abc",
+            "data_inicio": "data_errada",
         }
         with self.assertRaises(ConfigValidationError) as ctx:
-            validar_variaveis(raw_invalido)
+            validar_curso_config(raw_invalido)
         erros = ctx.exception.errors
-        self.assertTrue(any("NOME_DO_CURSO" in e for e in erros))
-        self.assertTrue(any("CARGA_HORARIA" in e for e in erros))
-        self.assertTrue(any("DATA_INICIO" in e for e in erros))
+        self.assertTrue(any("Nome do curso" in e for e in erros))
+        self.assertTrue(any("Carga horária" in e for e in erros))
+        self.assertTrue(any("Data de início" in e for e in erros))
 
     def test_validador_pastas_faltantes(self):
-        # Pasta vazia sem estrutura
+        # Pasta vazia sem estrutura nova (curso.json e entrada/{convidados,presencas})
         with self.assertRaises(ValidationError) as ctx:
             validar_estrutura_curso(self.temp_dir)
-        self.assertTrue(any("variaveis.txt" in e for e in ctx.exception.erros))
-        self.assertTrue(any("lista_convidados" in e for e in ctx.exception.erros))
+        self.assertTrue(any("curso.json" in e for e in ctx.exception.erros))
+        self.assertTrue(any("entrada" in e for e in ctx.exception.erros))
+        self.assertTrue(any("entrada/convidados" in e for e in ctx.exception.erros))
+        self.assertTrue(any("entrada/presencas" in e for e in ctx.exception.erros))
 
     def test_validador_detecta_arquivos_office_temporarios(self):
         temp_office = self.temp_dir / "~$planilha.xlsx"
@@ -516,13 +518,13 @@ class TestGeradorCertificados(unittest.TestCase):
         garantir_diretorio(pasta_profunda)
         self.assertTrue(existe_com_fallback(pasta_profunda))
 
-        arq_profundo = pasta_profunda / "variaveis.txt"
+        arq_profundo = pasta_profunda / "curso.json"
         with abrir_arquivo(arq_profundo, "w", encoding="utf-8") as f:
-            f.write("NOME_DO_CURSO = Teste Longo\nCARGA_HORARIA = 20\n")
+            f.write('{"nome_do_curso": "Teste Longo", "carga_horaria": 20}\n')
 
         self.assertTrue(existe_com_fallback(arq_profundo))
         with abrir_arquivo(arq_profundo, "r", encoding="utf-8") as f:
-            self.assertIn("NOME_DO_CURSO", f.read())
+            self.assertIn("nome_do_curso", f.read())
 
     def test_verificar_profundidade_caminho(self):
         caminho_curto = "C:/Cursos/curso_anm"
@@ -621,7 +623,7 @@ class TestGeradorCertificados(unittest.TestCase):
         pasta_pdf.mkdir()
 
         # Certificado antigo de usuário que foi removido do relatório
-        cert_antigo = pasta_pdf / "CERTIFICADO_USUARIO_REMOVIDO.pdf"
+        cert_antigo = pasta_pdf / "CERT_USUARIO_REMOVIDO.pdf"
         cert_antigo.write_text("conteudo antigo")
         self.assertTrue(cert_antigo.exists())
 
@@ -633,7 +635,7 @@ class TestGeradorCertificados(unittest.TestCase):
         # Agora cria os certificados dos participantes atualmente aptos
         writer = PdfWriter()
         writer.add_blank_page(width=200, height=200)
-        cert_atual = pasta_pdf / "CERTIFICADO_USUARIO_ATUAL.pdf"
+        cert_atual = pasta_pdf / "CERT_USUARIO_ATUAL.pdf"
         with open(cert_atual, "wb") as f:
             writer.write(f)
 
@@ -644,8 +646,8 @@ class TestGeradorCertificados(unittest.TestCase):
         
         # Garante que na pasta só existe o arquivo atual
         arquivos_na_pasta = [f.name for f in pasta_pdf.iterdir()]
-        self.assertNotIn("CERTIFICADO_USUARIO_REMOVIDO.pdf", arquivos_na_pasta)
-        self.assertIn("CERTIFICADO_USUARIO_ATUAL.pdf", arquivos_na_pasta)
+        self.assertNotIn("CERT_USUARIO_REMOVIDO.pdf", arquivos_na_pasta)
+        self.assertIn("CERT_USUARIO_ATUAL.pdf", arquivos_na_pasta)
 
     def test_validador_subpastas_saida_novas_pastas(self):
         from core.validator import SUBPASTAS_SAIDA
@@ -773,13 +775,14 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertIn("Carla Dias", prs_resultado.slides[0].shapes[0].text_frame.text)
         self.assertIn("Daniel Lima", prs_resultado.slides[1].shapes[0].text_frame.text)
 
-    def test_import_enviar_emails_e_simbolos(self):
-        import enviar_emails
-        self.assertTrue(hasattr(enviar_emails, "obter_configuracao"))
-        self.assertTrue(callable(enviar_emails.obter_configuracao))
-        self.assertTrue(hasattr(enviar_emails, "vermelho"))
-        self.assertTrue(callable(enviar_emails.vermelho))
-        self.assertTrue(hasattr(enviar_emails, "encontrar_relatorio_presenca"))
+    def test_import_core_emails_e_simbolos(self):
+        import core.emails as core_emails
+        self.assertTrue(hasattr(core_emails, "enviar_email_teste"))
+        self.assertTrue(callable(core_emails.enviar_email_teste))
+        self.assertTrue(hasattr(core_emails, "enviar_todos_emails"))
+        self.assertTrue(callable(core_emails.enviar_todos_emails))
+        self.assertTrue(hasattr(core_emails, "localizar_certificado_pdf"))
+        self.assertTrue(callable(core_emails.localizar_certificado_pdf))
 
     def test_reduzir_nome_curso_para_arquivo(self):
         from core.caminhos import reduzir_nome_curso_para_arquivo
@@ -802,20 +805,19 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertTrue(nome_arq.startswith("cert_"))
         self.assertTrue(nome_arq.endswith("_todos_juntos.pptm"))
 
-    def test_localizar_certificado_pdf_novo_e_legado(self):
+    def test_localizar_certificado_pdf_padrao_cert(self):
         from core.emails import localizar_certificado_pdf
         pasta_pdf = self.temp_dir / "teste_localizar"
         pasta_pdf.mkdir()
 
-        # 1. Deve encontrar o novo padrão CERT_
         (pasta_pdf / "CERT_MARCOS_SOUZA.pdf").write_text("pdf novo")
         res_novo = localizar_certificado_pdf(pasta_pdf, "Marcos Souza")
         self.assertEqual(res_novo.name, "CERT_MARCOS_SOUZA.pdf")
 
-        # 2. Deve encontrar o padrão legado CERTIFICADO_ caso exista
+        # Não faz mais fallback para prefixo legado CERTIFICADO_
         (pasta_pdf / "CERTIFICADO_BEATRIZ_LIMA.pdf").write_text("pdf legado")
-        res_legado = localizar_certificado_pdf(pasta_pdf, "Beatriz Lima")
-        self.assertEqual(res_legado.name, "CERTIFICADO_BEATRIZ_LIMA.pdf")
+        res_sem_legado = localizar_certificado_pdf(pasta_pdf, "Beatriz Lima")
+        self.assertEqual(res_sem_legado.name, "CERT_BEATRIZ_LIMA.pdf")
 
 
     def test_formatar_valor_configuracao(self):
@@ -1328,48 +1330,38 @@ class TestGeradorCertificados(unittest.TestCase):
                 else:
                     self.assertTrue(str(cel.value).startswith("=IF("))
 
-    def test_carregar_variaveis_com_sessao_ignorar_emails(self):
-        """Testa parsing da seção [INICIO_IGNORAR_EMAILS] em variaveis.txt."""
-        conteudo = """
-        NOME_DO_CURSO = Curso Teste
-        CARGA_HORARIA = 20
-        DATA_INICIO = 01/08/2026
-        DATA_FIM = 05/08/2026
-        DATA_EMISSAO = 05/08/2026
-
-        [INICIO_IGNORAR_EMAILS]
-        organizador1@exemplo.gov.br
-        organizador2@exemplo.gov.br
-        organizador3@exemplo.gov.br
-        [FIM_IGNORAR_EMAILS]
-
-        [INICIO_CORPO_EMAIL]
-        Corpo teste
-        [FIM_CORPO_EMAIL]
-        """
-        arq = self.temp_dir / "variaveis_ignorar.txt"
-        arq.write_text(conteudo, encoding="utf-8")
-
-        raw = carregar_variaveis(arq)
-        self.assertIn("IGNORAR_EMAILS", raw)
-        self.assertEqual(
-            raw["IGNORAR_EMAILS"],
-            [
-                "organizador1@exemplo.gov.br",
+    def test_config_ignorar_emails_e_migracao_schema(self):
+        """Testa normalização de ignorar_emails e migração encadeada de schema_version."""
+        raw_v1 = {
+            "schema_version": 1,
+            "nome_do_curso": "Curso Teste",
+            "carga_horaria": 20,
+            "data_inicio": "01/08/2026",
+            "data_fim": "05/08/2026",
+            "data_emissao": "05/08/2026",
+            "ignorar_emails": [
+                "Organizador Um <organizador1@exemplo.gov.br>",
                 "organizador2@exemplo.gov.br",
-                "organizador3@exemplo.gov.br",
-            ]
-        )
-
-        cfg = validar_variaveis(raw)
+                "ORGANIZADOR1@EXEMPLO.GOV.BR",
+            ],
+            "corpo_email": "Corpo teste",
+        }
+        cfg = validar_curso_config(raw_v1)
         self.assertEqual(
             cfg["IGNORAR_EMAILS"],
-            [
-                "organizador1@exemplo.gov.br",
-                "organizador2@exemplo.gov.br",
-                "organizador3@exemplo.gov.br",
-            ]
+            ["organizador1@exemplo.gov.br", "organizador2@exemplo.gov.br"],
         )
+
+        # Testa motor de migração em cadeia v1 -> v2 -> v3
+        registro_teste = {
+            1: lambda d: {**d, "modalidade": "Online"},
+            2: lambda d: {**d, "codigo_sigepe": "ANM-01"},
+        }
+        migrado, flag = migrar_curso_dict(raw_v1, versao_alvo=3, registro_migracoes=registro_teste)
+        self.assertTrue(flag)
+        self.assertEqual(migrado["schema_version"], 3)
+        self.assertEqual(migrado["modalidade"], "Online")
+        self.assertEqual(migrado["codigo_sigepe"], "ANM-01")
 
     def test_filtrar_emails_ignorados(self):
         """Testa função filtrar_emails_ignorados com diferentes maiúsculas/minúsculas e formatos."""
@@ -1639,36 +1631,139 @@ class TestGeradorCertificados(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_time("08:60")
 
-        arq = self.temp_dir / "variaveis_horarios.txt"
-        arq.write_text(
-            "NOME_DO_CURSO = Curso Horário\n"
-            "CARGA_HORARIA = 8\n"
-            "DATA_INICIO = 02/08/2026\n"
-            "DATA_EMISSAO = 02/08/2026\n"
-            "HORARIO_INICIO = 08:00\n"
-            "HORARIO_FIM = 12:00\n"
-            "[INICIO_CORPO_EMAIL]\nCorpo\n[FIM_CORPO_EMAIL]\n",
-            encoding="utf-8",
+        cfg_obj = CursoConfig(
+            id_curso="c_2026_001",
+            nome_do_curso="Curso Horário",
+            carga_horaria=8,
+            data_inicio="02/08/2026",
+            data_emissao="02/08/2026",
+            encontros=[
+                EncontroConfig(arquivo="dia1.csv", horario_inicio="08:00", horario_fim="12:00"),
+                EncontroConfig(arquivo="dia2.csv", horario_inicio="14:00", horario_fim="18:00"),
+            ],
         )
-        cfg = validar_variaveis(carregar_variaveis(arq))
-        self.assertEqual(cfg["HORARIO_INICIO"], "08:00")
-        self.assertEqual(cfg["HORARIO_FIM"], "12:00")
-        self.assertEqual(cfg["TM_INICIO"], time(8, 0))
-        self.assertEqual(cfg["TM_FIM"], time(12, 0))
+        cfg = validar_curso_config(cfg_obj)
+        self.assertEqual(len(cfg["ENCONTROS"]), 2)
+        self.assertEqual(cfg["ENCONTROS"][0]["horario_inicio"], "08:00")
+        self.assertEqual(cfg["ENCONTROS"][1]["horario_fim"], "18:00")
 
         # Horário de fim anterior ou igual ao início deve falhar
         raw_inv = {
-            "NOME_DO_CURSO": "Teste",
-            "CARGA_HORARIA": "4",
-            "DATA_INICIO": "02/08/2026",
-            "DATA_EMISSAO": "02/08/2026",
-            "HORARIO_INICIO": "14:00",
-            "HORARIO_FIM": "12:00",
-            "CORPO_EMAIL": "Olá",
+            "nome_do_curso": "Teste",
+            "carga_horaria": 4,
+            "data_inicio": "02/08/2026",
+            "data_emissao": "02/08/2026",
+            "encontros": [
+                {"arquivo": "dia1.csv", "horario_inicio": "14:00", "horario_fim": "12:00"},
+            ],
+            "corpo_email": "Olá",
         }
         with self.assertRaises(ConfigValidationError) as ctx:
-            validar_variaveis(raw_inv)
-        self.assertTrue(any("HORARIO_FIM" in e for e in ctx.exception.errors))
+            validar_curso_config(raw_inv)
+        self.assertTrue(any("Horário de fim" in e for e in ctx.exception.errors))
+
+    def test_cursos_repo_globais_autopreenchimento_e_justificativas(self):
+        raiz = self.temp_dir / "raiz_app"
+        staging = self.temp_dir / "staging_repo"
+        staging.mkdir(parents=True)
+
+        # 1. Recursos globais
+        arq_serv = staging / "Servidores_ANM_2026.xlsx"
+        pd.DataFrame({"NOME SERVIDOR": ["ALICE"], "UORG": ["SGP"]}).to_excel(arq_serv, index=False)
+        definir_servidores_global(arq_serv, raiz=raiz)
+
+        from pptx import Presentation
+        arq_mod = staging / "Certificado_Modelo.pptx"
+        prs = Presentation()
+        prs.slides.add_slide(prs.slide_layouts[0])
+        prs.save(arq_mod)
+        definir_modelo_global(arq_mod, raiz=raiz)
+
+        status_g = obter_status_recursos_globais(raiz=raiz)
+        self.assertTrue(status_g["servidores_disponivel"])
+        self.assertEqual(status_g["servidores_nome"], "Servidores_ANM_2026.xlsx")
+        self.assertTrue(status_g["modelo_disponivel"])
+        self.assertEqual(status_g["modelo_nome"], "Certificado_Modelo.pptx")
+
+        # 2. Cria curso e verifica árvore completa incluindo entrada/convidados e entrada/presencas
+        pasta_curso, cfg_ini = criar_curso("Curso de Capacitação ANM", raiz=raiz)
+        self.assertEqual(cfg_ini.id_curso, f"c_{datetime.now().year}_001")
+        self.assertTrue((pasta_curso / "entrada" / "convidados").is_dir())
+        self.assertTrue((pasta_curso / "entrada" / "presencas").is_dir())
+
+        arq_conv = staging / "convidados_oficiais.csv"
+        arq_conv.write_text("Relatório\nData\nNome\nALICE <alice@anm.gov.br>\n", encoding="utf-8")
+        importar_convidados(pasta_curso, arq_conv)
+        self.assertTrue((pasta_curso / "entrada" / "convidados" / "convidados.csv").is_file())
+        self.assertFalse((pasta_curso / "entrada" / "convidados.csv").exists())
+
+        csv1 = staging / "encontro_a.csv"
+        csv1.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/10/26, 8:00:00 AM\n"
+            "Hora de término\t8/10/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t3h 30m 0s\n"
+            "2. Participantes\nNome\tEmail\tDuração da Reunião\n",
+            encoding="utf-16",
+        )
+        csv2 = staging / "encontro_b.csv"
+        csv2.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/12/26, 2:00:00 PM\n"
+            "Hora de término\t8/12/26, 6:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 30m 0s\n"
+            "2. Participantes\nNome\tEmail\tDuração da Reunião\n",
+            encoding="utf-16",
+        )
+        cfg_pos = importar_listas_presenca(pasta_curso, [csv2, csv1])
+
+        # Soma dos tempos médios: 3h30m + 4h30m = 8h; datas 10/08/2026 a 12/08/2026
+        self.assertEqual(cfg_pos.carga_horaria, 8)
+        self.assertEqual(cfg_pos.data_inicio, "10/08/2026")
+        self.assertEqual(cfg_pos.data_fim, "12/08/2026")
+        self.assertEqual(cfg_pos.data_emissao, "12/08/2026")
+        self.assertEqual(len(cfg_pos.encontros), 2)
+        self.assertEqual(cfg_pos.encontros[0].arquivo, "encontro_a.csv")
+        self.assertEqual(cfg_pos.encontros[0].horario_inicio, "08:00")
+        self.assertEqual(cfg_pos.encontros[0].horario_fim, "12:00")
+        self.assertEqual(cfg_pos.encontros[1].arquivo, "encontro_b.csv")
+        self.assertEqual(cfg_pos.encontros[1].horario_inicio, "14:00")
+        self.assertEqual(cfg_pos.encontros[1].horario_fim, "18:00")
+
+        # 3. Atualiza horário individual e aplica em todos
+        cfg_h = atualizar_horario_encontro(pasta_curso, "encontro_a.csv", "08:30", "11:30")
+        self.assertEqual(cfg_h.encontros[0].horario_inicio, "08:30")
+        self.assertEqual(calcular_tempo_sugerido_encontro(cfg_h, "encontro_a.csv"), 10800)
+
+        cfg_todos = aplicar_horario_para_todos_encontros(pasta_curso, "09:00", "12:00")
+        self.assertTrue(all(e.horario_inicio == "09:00" and e.horario_fim == "12:00" for e in cfg_todos.encontros))
+
+        # 4. Justificativas: salvar, listar e remover
+        cfg_j = salvar_justificativa(pasta_curso, "ALICE", "alice@anm.gov.br", "encontro_a.csv", 10800, "Atestado")
+        self.assertEqual(len(cfg_j.justificativas), 1)
+        cfg_rem_enc = remover_lista_presenca(pasta_curso, "encontro_a.csv")
+        self.assertEqual(len(cfg_rem_enc.encontros), 1)
+        self.assertEqual(len(cfg_rem_enc.justificativas), 0)
+
+        cfg_j2 = salvar_justificativa(pasta_curso, "ALICE", "alice@anm.gov.br", "encontro_b.csv", 14400)
+        self.assertEqual(len(cfg_j2.justificativas), 1)
+        cfg_sem_j = remover_justificativa(pasta_curso, "ALICE", "alice@anm.gov.br", "encontro_b.csv")
+        self.assertEqual(len(cfg_sem_j.justificativas), 0)
+
+        # 5. Listagem, remoção de convidados e exclusão de curso
+        cursos = listar_cursos(raiz=raiz)
+        self.assertEqual(len(cursos), 1)
+        self.assertTrue(cursos[0]["tem_convidados"])
+        self.assertEqual(cursos[0]["qtd_presencas"], 1)
+        cfg_sem_conv = remover_convidados(pasta_curso)
+        self.assertEqual(cfg_sem_conv.convidados_nome_original, "")
+        self.assertFalse((pasta_curso / "entrada" / "convidados" / "convidados.csv").exists())
+        cursos_apos_rem = listar_cursos(raiz=raiz)
+        self.assertFalse(cursos_apos_rem[0]["tem_convidados"])
+        excluir_curso(pasta_curso)
+        self.assertEqual(len(listar_cursos(raiz=raiz)), 0)
 
     def test_parse_datetime_atividade_mm_dd_aa_e_12h(self):
         # Formato MM/DD/AA sem zero à esquerda
@@ -1879,6 +1974,542 @@ class TestGeradorCertificados(unittest.TestCase):
         self.assertEqual(len(df_ativ), 1)
         df_proc = processar_atividades_reuniao(df_ativ, horario_inicio="08:00", horario_fim="12:00")
         self.assertEqual(df_proc.iloc[0]["Duração da Reunião"], "01:30:00")
+
+    def test_ler_resumo_reuniao_hora_termino_e_ampm(self):
+        arq = self.temp_dir / "resumo_termino.csv"
+        arq.write_text(
+            "1. Resumo da Reunião\n"
+            "Total de participantes\t10\n"
+            "Hora de início\t8/02/26, 8:05:10 a.m.\n"
+            "Hora de término\t8/02/26, 12:10:00 p.m.\n"
+            "Duração da reunião\t4h 4m 50s\n"
+            "Tempo médio de participação\t3h 20m 0s\n"
+            "2. Participantes\n"
+            "Nome\tEmail\tDuração da Reunião\n",
+            encoding="utf-16",
+        )
+        resumo = ler_resumo_reuniao(arq)
+        self.assertEqual(resumo["data"], "02/08/2026")
+        self.assertEqual(resumo["horario_inicio"], "08:05:10")
+        self.assertEqual(resumo["horario_fim"], "12:10")
+        self.assertEqual(resumo["tempo_medio_segundos"], 12000)
+
+    def test_horarios_individuais_justificativas_callbacks_e_matriz(self):
+        from core.config import obter_configuracao
+        from core.validator import validar_estrutura_curso
+
+        raiz = self.temp_dir / "raiz_just"
+        staging = self.temp_dir / "staging_just"
+        staging.mkdir(parents=True)
+
+        arq_serv = staging / "servidores.xlsx"
+        pd.DataFrame({
+            "NOME SERVIDOR": ["ALICE SILVA", "BRUNO SOUZA"],
+            "UORG": ["SGP", "DITEC"],
+            "EMAIL": ["alice@anm.gov.br", "bruno@anm.gov.br"],
+        }).to_excel(arq_serv, index=False)
+        definir_servidores_global(arq_serv, raiz=raiz)
+
+        from pptx import Presentation
+        arq_mod = staging / "modelo.pptx"
+        prs = Presentation()
+        prs.slides.add_slide(prs.slide_layouts[0])
+        prs.save(arq_mod)
+        definir_modelo_global(arq_mod, raiz=raiz)
+
+        pasta_curso, _ = criar_curso("Curso Horários Variáveis", raiz=raiz)
+        arq_conv = staging / "convidados.csv"
+        arq_conv.write_text(
+            "Relatório\nData\nNome\n"
+            "ALICE SILVA <alice@anm.gov.br>\n"
+            "BRUNO SOUZA <bruno@anm.gov.br>\n",
+            encoding="utf-8",
+        )
+        importar_convidados(pasta_curso, arq_conv)
+
+        # Encontro 1 (manhã: 08:00 - 12:00), Encontro 2 (tarde: 14:00 - 18:00)
+        enc1 = staging / "enc_1.csv"
+        enc1.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/10/26, 8:00:00 AM\n"
+            "Hora de término\t8/10/26, 12:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\n"
+            "Nome\tEmail\tDuração da Reunião\n"
+            "Alice Silva\talice@anm.gov.br\t4h 0m 0s\n"
+            "Bruno Souza\tbruno@anm.gov.br\t4h 0m 0s\n"
+            "3. Atividades em Reunião\n"
+            "Nome\tHorário de entrada\tHorário de Saída\tDuração\tEmail\tFunção\n"
+            "Alice Silva\t8/10/26, 8:00:00 AM\t8/10/26, 12:00:00 PM\t4h 0m 0s\talice@anm.gov.br\tParticipante\n"
+            "Bruno Souza\t8/10/26, 8:00:00 AM\t8/10/26, 12:00:00 PM\t4h 0m 0s\tbruno@anm.gov.br\tParticipante\n",
+            encoding="utf-16",
+        )
+        enc2 = staging / "enc_2.csv"
+        enc2.write_text(
+            "1. Resumo\n"
+            "Hora de início\t8/11/26, 2:00:00 PM\n"
+            "Hora de término\t8/11/26, 6:00:00 PM\n"
+            "Duração da reunião\t4h 0m 0s\n"
+            "Tempo médio de participação\t4h 0m 0s\n"
+            "2. Participantes\n"
+            "Nome\tEmail\tDuração da Reunião\n"
+            "Alice Silva\talice@anm.gov.br\t4h 0m 0s\n"
+            "3. Atividades em Reunião\n"
+            "Nome\tHorário de entrada\tHorário de Saída\tDuração\tEmail\tFunção\n"
+            "Alice Silva\t8/11/26, 2:00:00 PM\t8/11/26, 6:00:00 PM\t4h 0m 0s\talice@anm.gov.br\tParticipante\n",
+            encoding="utf-16",
+        )
+        importar_listas_presenca(pasta_curso, [enc1, enc2])
+
+        # Bruno faltou no Encontro 2 -> inicialmente NÃO APTO; após justificativa -> APTO
+        salvar_justificativa(
+            pasta_curso,
+            nome="BRUNO SOUZA",
+            email="bruno@anm.gov.br",
+            arquivo_encontro="enc_2.csv",
+            tempo_abonado_segundos=14400,
+            motivo="Missão institucional",
+        )
+
+        auditoria = validar_estrutura_curso(pasta_curso)
+        config = obter_configuracao(pasta_curso)
+        logs = []
+        progressos = []
+
+        saida_excel = pasta_curso / "saida" / "relatorio_presencas" / "Relatorio_Just.xlsx"
+        df_cert = gerar_relatorio(
+            caminho_servidores=auditoria["arquivos"]["servidores"],
+            caminho_convocados=auditoria["arquivos"]["convidados"],
+            arquivos_presenca=auditoria["arquivos"]["presencas"],
+            caminho_saida_excel=saida_excel,
+            carga_horaria_horas=config["CARGA_HORARIA"],
+            tempo_comparecimento_minutos=config["TEMPO_MINIMO_PRESENCA_MINUTOS"],
+            percentual_minimo_carga=config["PERCENTUAL_MINIMO_CARGA"],
+            percentual_minimo_encontros=config["PERCENTUAL_MINIMO_ENCONTROS"],
+            config=config,
+            on_log=lambda nivel, msg: logs.append((nivel, msg)),
+            on_progress=lambda a, t, d: progressos.append((a, t, d)),
+        )
+
+        self.assertGreater(len(logs), 0)
+        self.assertGreater(len(progressos), 0)
+        self.assertEqual(progressos[-1][0], progressos[-1][1])
+
+        # Ambos aptos na leitura sem abrir Excel
+        df_lido = carregar_relatorio_presenca(saida_excel)
+        bruno_lido = df_lido[df_lido["Nome"] == "BRUNO SOUZA"].iloc[0]
+        self.assertEqual(bruno_lido["Presenças"], 2)
+        self.assertEqual(bruno_lido["Apto por CH"], "APTO")
+        self.assertEqual(bruno_lido["Apto em Ambos"], "APTO")
+
+        # Matriz interativa para GUI
+        matriz = carregar_matriz_presencas(saida_excel)
+        self.assertEqual(len(matriz["titulos_encontros"]), 2)
+        bruno_m = next(p for p in matriz["participantes"] if p["nome"] == "BRUNO SOUZA")
+        self.assertEqual(bruno_m["encontros"][0]["status"], "Presente")
+        self.assertEqual(bruno_m["encontros"][1]["status"], "Justificado")
+        self.assertEqual(bruno_m["encontros"][1]["duracao"], "04:00:00")
+
+        # Aba Informações do Curso preserva 11 linhas e indica horários variáveis
+        df_info = pd.read_excel(saida_excel, sheet_name="Informações do Curso")
+        self.assertEqual(len(df_info), 11)
+        mapa_info = dict(zip(df_info["Item"], df_info["Configuração"]))
+        self.assertEqual(mapa_info["Horário de Início"], "Variável por encontro")
+        self.assertEqual(mapa_info["Horário de Fim"], "Variável por encontro")
+
+    def test_abonar_complementar_carga_em_encontro_com_presenca_parcial(self):
+        """Permite abonar tempo adicional em encontro onde o servidor já consta 'Presente' (saída parcial)."""
+        df = pd.DataFrame([
+            {
+                "Nome": "SERVIDORA PARCIAL",
+                "Email": "parcial@anm.gov.br",
+                "UORG": "SGP",
+                "Encontro 1": "01:00:00",
+                "Comparecimento 1": "Presente",
+                "Presenças": 1,
+            }
+        ])
+        res = aplicar_justificativas(
+            df,
+            [Path("dia_1.csv")],
+            justificativas=[
+                {
+                    "nome": "SERVIDORA PARCIAL",
+                    "email": "parcial@anm.gov.br",
+                    "arquivo_encontro": "dia_1.csv",
+                    "tempo_abonado_segundos": 14400,
+                    "motivo": "Saída antecipada em demanda urgente",
+                }
+            ],
+        )
+        self.assertEqual(res.at[0, "Comparecimento 1"], "Justificado")
+        self.assertEqual(res.at[0, "Encontro 1"], "4:00:00")
+        self.assertEqual(res.at[0, "Presenças"], 1)
+
+        # Mesmo com tempo informado menor que a presença real, preserva a presença registrada
+        res_menor = aplicar_justificativas(
+            df,
+            [Path("dia_1.csv")],
+            justificativas=[
+                {
+                    "nome": "SERVIDORA PARCIAL",
+                    "email": "parcial@anm.gov.br",
+                    "arquivo_encontro": "dia_1.csv",
+                    "tempo_abonado_segundos": 1800,
+                }
+            ],
+        )
+        self.assertEqual(res_menor.at[0, "Comparecimento 1"], "Justificado")
+        self.assertEqual(res_menor.at[0, "Encontro 1"], "1:00:00")
+
+    def test_ausencia_de_core_ui_e_callbacks_certificados_emails(self):
+        import threading
+        from unittest.mock import MagicMock, patch
+        import core.certificados as cert_mod
+        import core.emails as email_mod
+
+        # 1. Garante que core/ui.py foi removido e nenhum módulo core/ o referencia
+        self.assertFalse((diretorio_raiz / "core" / "ui.py").exists())
+        for py_arq in (diretorio_raiz / "core").glob("*.py"):
+            conteudo = py_arq.read_text(encoding="utf-8")
+            self.assertNotIn("core.ui", conteudo)
+            self.assertNotIn("seguro_print", conteudo)
+
+        # 2. Testa callbacks e cancelamento em gerar_todos_certificados (mock PowerPoint)
+        pasta_pdf = self.temp_dir / "cert_cancel_pdf"
+        pasta_logs = self.temp_dir / "cert_cancel_logs"
+        modelo = self.temp_dir / "modelo_cancel.pptx"
+        modelo.write_text("dummy")
+
+        df_aptos = pd.DataFrame([
+            {"Nome": "Ana Silva", "Email": "ana@anm.gov.br"},
+            {"Nome": "Bruno Souza", "Email": "bruno@anm.gov.br"},
+        ])
+
+        ev_cancel = threading.Event()
+        logs_cert = []
+        progs_cert = []
+
+        def fake_gerar_pdf(linha, **kwargs):
+            out = kwargs["pasta_pdf"] / f"CERT_{nome_seguro_arquivo(linha['Nome'])}.pdf"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text("pdf")
+            ev_cancel.set()  # Cancela logo após o 1º certificado
+            return out
+
+        fake_ppt = MagicMock()
+        with patch.object(cert_mod.win32, "Dispatch", return_value=fake_ppt), \
+             patch.object(cert_mod, "gerar_pdf_pessoa", side_effect=fake_gerar_pdf):
+            df_res = cert_mod.gerar_todos_certificados(
+                df_aptos=df_aptos,
+                modelo_powerpoint=modelo,
+                pasta_ppt=None,
+                pasta_pdf=pasta_pdf,
+                pasta_logs=pasta_logs,
+                config={"NOME_DO_CURSO": "Teste"},
+                on_log=lambda n, m: logs_cert.append((n, m)),
+                on_progress=lambda a, t, d: progs_cert.append((a, t, d)),
+                cancel_event=ev_cancel,
+            )
+
+        self.assertEqual(len(df_res), 1)
+        self.assertTrue(any(n == "aviso" and "cancelada" in m.lower() for n, m in logs_cert))
+        fake_ppt.Quit.assert_called_once()
+
+        # 3. Testa callbacks e cancelamento em juntar_certificados_pdf
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        with open(pasta_pdf / "CERT_EXTRA.pdf", "wb") as f:
+            writer.write(f)
+        ev_pdf = threading.Event()
+        ev_pdf.set()
+        with self.assertRaises(InterruptedError):
+            cert_mod.juntar_certificados_pdf(
+                pasta_pdf,
+                self.temp_dir / "saida_cancel" / "junto.pdf",
+                cancel_event=ev_pdf,
+            )
+        self.assertFalse((self.temp_dir / "saida_cancel" / "junto.pdf").exists())
+
+        # 4. Testa callbacks, on_item_status e cancelamento em enviar_todos_emails (mock Outlook)
+        pasta_pdf_em = self.temp_dir / "email_cancel_pdf"
+        pasta_logs_em = self.temp_dir / "email_cancel_logs"
+        pasta_pdf_em.mkdir()
+        (pasta_pdf_em / "CERT_ANA_SILVA.pdf").write_text("pdf")
+        (pasta_pdf_em / "CERT_BRUNO_SOUZA.pdf").write_text("pdf")
+
+        ev_email = threading.Event()
+        itens_status = []
+        logs_em = []
+        progs_em = []
+
+        def on_item(reg):
+            itens_status.append(reg)
+            ev_email.set()  # Cancela logo após o 1º envio
+
+        fake_outlook = MagicMock()
+        fake_outlook.CreateItem.return_value = MagicMock()
+        with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook):
+            df_env = email_mod.enviar_todos_emails(
+                df_aptos=df_aptos,
+                pasta_pdf=pasta_pdf_em,
+                pasta_logs=pasta_logs_em,
+                config={"NOME_DO_CURSO": "Teste", "CORPO_EMAIL": "Olá {nome}"},
+                on_log=lambda n, m: logs_em.append((n, m)),
+                on_progress=lambda a, t, d: progs_em.append((a, t, d)),
+                on_item_status=on_item,
+                cancel_event=ev_email,
+                intervalo_segundos=0.0,
+            )
+
+        self.assertEqual(len(df_env), 1)
+        self.assertEqual(len(itens_status), 1)
+        self.assertEqual(itens_status[0]["Status"], "ENVIADO")
+        self.assertTrue(any(pasta_logs_em.glob("log_envio_*.xlsx")))
+
+    def test_diagnostico_powerpoint_estados_e_traducao_com(self):
+        from unittest.mock import MagicMock, patch
+        import core.diagnostico as diag_mod
+        import core.certificados as cert_mod
+
+        # 1. Ausência de PowerPoint Desktop (nem executável nem ProgID)
+        with patch.object(diag_mod, "_localizar_executavel_office", return_value=None), \
+             patch.object(diag_mod, "_progid_registrado", return_value=False):
+            item = diag_mod.verificar_powerpoint(testar_com=False)
+        self.assertEqual(item.nivel, "ERRO")
+        self.assertIn("powerpoint", item.resumo.lower())
+        self.assertIn("desktop", item.orientacao.lower())
+
+        # 2. Tradução de HRESULTs técnicos para português legível
+        self.assertIn("não está instalado", diag_mod.traduzir_erro_powerpoint(Exception("(-2147221005, 'Cadeia de classe inválida')")).lower())
+        self.assertIn("aguardando resposta", diag_mod.traduzir_erro_powerpoint(Exception("-2147417846 message filter")).lower())
+
+        # 3. Falha ao conectar COM via testar_com=True
+        with patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/POWERPNT.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", side_effect=Exception("sem instancia")), \
+             patch.object(diag_mod.win32, "Dispatch", side_effect=Exception("-2147221164 Classe não registrada")):
+            item_com = diag_mod.verificar_powerpoint(testar_com=True)
+        self.assertEqual(item_com.nivel, "ERRO")
+        self.assertIn("desabilitada", item_com.orientacao.lower())
+
+        # 4. _iniciar_powerpoint_com em core/certificados propaga mensagem amigável
+        with patch.object(cert_mod.win32, "Dispatch", side_effect=Exception("-2147221005 Invalid class string")):
+            with self.assertRaises(RuntimeError) as ctx:
+                cert_mod._iniciar_powerpoint_com()
+        self.assertIn("não está instalado", str(ctx.exception).lower())
+
+    def test_diagnostico_outlook_classic_novo_outlook_sem_conta_offline_e_conectado(self):
+        from unittest.mock import MagicMock, patch
+        import core.diagnostico as diag_mod
+        import core.emails as email_mod
+
+        # 1a. Checagem leve com Outlook instalado e fechado -> OK discreto sem obrigar abrir Outlook
+        for uso_novo in (False, True):
+            with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=uso_novo), \
+                 patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"} if uso_novo else set()), \
+                 patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+                 patch.object(diag_mod, "_progid_registrado", return_value=True), \
+                 patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=[]):
+                app_pass, conta_pass = diag_mod.verificar_outlook_classic(testar_com=False)
+            self.assertEqual(app_pass.nivel, "OK")
+            self.assertEqual(conta_pass.nivel, "OK")
+            self.assertIn("conexão automática", conta_pass.resumo.lower())
+
+        # 1b. Quando testar_com=True tenta conectar automaticamente via COM e Novo Outlook falha -> ERRO com 1a e 2a opcao
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(diag_mod.win32, "Dispatch", side_effect=Exception("CO_E_SERVER_EXEC_FAILURE")):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_it.nivel, "ERRO")
+        self.assertIn("novo outlook", app_it.resumo.lower())
+        ori_low = app_it.orientacao.lower()
+        self.assertIn("1ª opção", ori_low)
+        self.assertIn("2ª opção", ori_low)
+        self.assertIn("outlook (clássico)", ori_low)
+        self.assertIn("sem precisar desativar", ori_low)
+        self.assertLess(ori_low.index("outlook (clássico)"), ori_low.index("novo outlook"))
+        self.assertEqual(conta_it.nivel, "AVISO")
+
+        # 1c. Sem Outlook Clássico encontrado no computador -> ERRO claro mesmo em checagem passiva
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"olk.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=None), \
+             patch.object(diag_mod, "_progid_registrado", return_value=False):
+            app_sem, conta_sem = diag_mod.verificar_outlook_classic(testar_com=False)
+        self.assertEqual(app_sem.nivel, "ERRO")
+        self.assertEqual(conta_sem.nivel, "AVISO")
+
+        # 2. Se testar_com=True conectar automaticamente via Dispatch mesmo com Outlook fechado (e Novo Outlook no registro), valida conta online -> OK!
+        fake_outlook_ok = MagicMock()
+        fake_outlook_ok.Explorers.Count = 0
+        ns_ok = fake_outlook_ok.GetNamespace.return_value
+        ns_ok.Accounts.Count = 1
+        acc_ok = MagicMock()
+        acc_ok.SmtpAddress = "auto@anm.gov.br"
+        ns_ok.Accounts.Item.return_value = acc_ok
+        ns_ok.Offline = False
+        ns_ok.ExchangeConnectionMode = 700
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(diag_mod.win32, "Dispatch", return_value=fake_outlook_ok):
+            app_auto, conta_auto = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_auto.nivel, "OK")
+        self.assertEqual(conta_auto.nivel, "OK")
+        self.assertIn("auto@anm.gov.br", conta_auto.resumo)
+        fake_outlook_ok.Quit.assert_called_once()
+
+        # 3. Outlook Clássico ativo (COM) sem conta logada (Accounts.Count == 0)
+        fake_outlook_vazio = MagicMock()
+        ns_vazio = fake_outlook_vazio.GetNamespace.return_value
+        ns_vazio.Accounts.Count = 0
+        ns_vazio.Offline = False
+        ns_vazio.ExchangeConnectionMode = 700
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_vazio):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_it.nivel, "OK")
+        self.assertEqual(conta_it.nivel, "ERRO")
+        self.assertIn("nenhuma conta", conta_it.resumo.lower())
+
+        # 4. Outlook Clássico logado, porém em modo Offline
+        fake_outlook_off = MagicMock()
+        ns_off = fake_outlook_off.GetNamespace.return_value
+        ns_off.Accounts.Count = 1
+        acc_off = MagicMock()
+        acc_off.SmtpAddress = "ana.silva@anm.gov.br"
+        ns_off.Accounts.Item.return_value = acc_off
+        ns_off.Offline = True
+        ns_off.ExchangeConnectionMode = 700
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_it.nivel, "OK")
+        self.assertEqual(conta_it.nivel, "ERRO")
+        self.assertIn("offline", conta_it.resumo.lower())
+
+        # 5. Outlook Clássico conectado e online
+        ns_off.Offline = False
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=False), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            app_it, conta_it = diag_mod.verificar_outlook_classic(testar_com=True)
+        self.assertEqual(app_it.nivel, "OK")
+        self.assertEqual(conta_it.nivel, "OK")
+        self.assertIn("ana.silva@anm.gov.br", conta_it.resumo)
+
+        # 5b. Mesmo com chave UseNewOutlook=1 e olk.exe aberto, se o Outlook Clássico estiver aberto e logado -> OK!
+        ns_off.Offline = False
+        with patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value={"outlook.exe", "olk.exe"}), \
+             patch.object(diag_mod, "_localizar_executavel_office", return_value=Path("C:/Office/OUTLOOK.EXE")), \
+             patch.object(diag_mod, "_progid_registrado", return_value=True), \
+             patch.object(diag_mod, "_listar_perfis_mapi_outlook", return_value=["Outlook"]), \
+             patch.object(diag_mod, "_inicializar_com_se_preciso", return_value=False), \
+             patch.object(diag_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            app_side, conta_side = diag_mod.verificar_outlook_classic(testar_com=False)
+            self.assertEqual(app_side.nivel, "OK")
+            self.assertEqual(conta_side.nivel, "OK")
+            self.assertIs(email_mod.conectar_outlook(), fake_outlook_off)
+
+        # 6. conectar_outlook bloqueia Offline / Accounts==0 / Novo Outlook e aceita MagicMock legado
+        with patch.object(email_mod.win32, "GetActiveObject", return_value=fake_outlook_vazio):
+            with self.assertRaises(RuntimeError) as ctx_v:
+                email_mod.conectar_outlook()
+        self.assertIn("nenhuma conta", str(ctx_v.exception).lower())
+
+        ns_off.Offline = True
+        with patch.object(email_mod.win32, "GetActiveObject", return_value=fake_outlook_off):
+            with self.assertRaises(RuntimeError) as ctx_o:
+                email_mod.conectar_outlook()
+        self.assertIn("offline", str(ctx_o.exception).lower())
+
+        # 6b. conectar_outlook tenta Dispatch automatico mesmo com Outlook fechado e Novo Outlook ativo,
+        # e só orienta abrir/desativar se Dispatch falhar; se Dispatch funcionar, envia sem pedir ao usuário abrir antes!
+        with patch.object(email_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(email_mod.win32, "Dispatch", return_value=fake_outlook_ok), \
+             patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
+            self.assertIs(email_mod.conectar_outlook(), fake_outlook_ok)
+
+        with patch.object(email_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
+             patch.object(email_mod.win32, "Dispatch", side_effect=Exception("falha COM")), \
+             patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
+            with self.assertRaises(RuntimeError) as ctx_n:
+                email_mod.conectar_outlook()
+        msg_n = str(ctx_n.exception).lower()
+        self.assertIn("novo outlook", msg_n)
+        self.assertLess(msg_n.index("1ª opção"), msg_n.index("2ª opção"))
+        self.assertLess(msg_n.index("outlook (clássico)"), msg_n.index("desligue a chave 'novo outlook'"))
+
+        # Compatibilidade com MagicMock puro sem campos tipados em testes legados
+        fake_outlook_legado = MagicMock()
+        with patch.object(email_mod.win32, "GetActiveObject", return_value=fake_outlook_legado):
+            self.assertIs(email_mod.conectar_outlook(), fake_outlook_legado)
+
+    def test_diagnostico_recursos_e_arquivos_temporarios_office(self):
+        from pptx import Presentation
+        import core.diagnostico as diag_mod
+
+        raiz = self.temp_dir / "dados"
+        curso = raiz / "cursos" / "c_2026_001"
+        staging = self.temp_dir / "staging_rec"
+        staging.mkdir(parents=True, exist_ok=True)
+        curso.mkdir(parents=True, exist_ok=True)
+
+        arq_serv = staging / "serv.xlsx"
+        pd.DataFrame({"NOME SERVIDOR": ["ANA"], "UORG": ["SGP"], "EMAIL": ["ana@anm.gov.br"]}).to_excel(arq_serv, index=False)
+        arq_mod = staging / "mod.pptx"
+        prs = Presentation()
+        prs.slides.add_slide(prs.slide_layouts[6])
+        prs.save(arq_mod)
+        definir_servidores_global(arq_serv, raiz=raiz)
+        definir_modelo_global(arq_mod, raiz=raiz)
+
+        (curso / "~$modelo_certificado.pptx").write_text("lock")
+        item_aviso_ppt = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
+        self.assertEqual(item_aviso_ppt.nivel, "AVISO")
+        self.assertIn("~$modelo_certificado.pptx", item_aviso_ppt.resumo)
+        self.assertIn("powerpoint", item_aviso_ppt.resumo.lower())
+        self.assertNotIn("cadastre os recursos globais", item_aviso_ppt.orientacao.lower())
+        (curso / "~$modelo_certificado.pptx").unlink()
+
+        (curso / "~$relatorio_presenca.xlsx").write_text("lock")
+        item_aviso_xls = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
+        self.assertEqual(item_aviso_xls.nivel, "AVISO")
+        self.assertIn("planilha excel", item_aviso_xls.resumo.lower())
+        self.assertNotIn("powerpoint", item_aviso_xls.resumo.lower())
+        self.assertIn("reverificar arquivos", item_aviso_xls.orientacao.lower())
+
+        (curso / "~$relatorio_presenca.xlsx").unlink()
+        item_ok = diag_mod.verificar_recursos_sistema(raiz_dados=raiz, pasta_curso=curso)
+        self.assertEqual(item_ok.nivel, "OK")
 
 
 if __name__ == "__main__":
