@@ -23,12 +23,12 @@ from core.eventos import cancelado, emitir_log, emitir_progresso
 def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
     """Conecta à instância do Microsoft Outlook Clássico aberta ou inicia uma nova, validando sessão MAPI."""
     from core.diagnostico import (
+        OL_CONNECTION_DISCONNECTED,
+        OL_CONNECTION_OFFLINE,
         ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO,
-        _OL_CONNECTION_DISCONNECTED,
-        _OL_CONNECTION_OFFLINE,
-        _inspecionar_sessao_outlook,
-        _listar_processos_em_execucao,
-        _novo_outlook_ativado_registro,
+        inspecionar_sessao_outlook,
+        listar_processos_em_execucao,
+        novo_outlook_ativado_registro,
         traduzir_erro_outlook,
     )
 
@@ -41,8 +41,8 @@ def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
             outlook = win32.Dispatch("Outlook.Application")
             origem_msg = "Iniciado novo processo do Microsoft Outlook Clássico."
         except Exception as e:
-            processos = _listar_processos_em_execucao()
-            if _novo_outlook_ativado_registro() or ("olk.exe" in processos and "outlook.exe" not in processos):
+            processos = listar_processos_em_execucao()
+            if novo_outlook_ativado_registro() or ("olk.exe" in processos and "outlook.exe" not in processos):
                 raise RuntimeError(
                     "Não foi possível conectar automaticamente ao Outlook Clássico porque o 'Novo Outlook' está ativo.\n"
                     f"{ORIENTACAO_ALTERNAR_OUTLOOK_CLASSICO}\n"
@@ -50,13 +50,13 @@ def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
                 ) from e
             raise RuntimeError(traduzir_erro_outlook(e)) from e
 
-    sessao = _inspecionar_sessao_outlook(outlook)
+    sessao = inspecionar_sessao_outlook(outlook)
     if sessao["contas_inspecionadas"] and sessao["qtd_contas"] == 0:
         raise RuntimeError(
             "Nenhuma conta de e-mail está logada ou configurada no Microsoft Outlook Clássico.\n"
             "Abra o Outlook Clássico, entre com sua conta institucional e aguarde a sincronização antes de enviar."
         )
-    if sessao["offline"] or sessao["exchange_connection_mode"] in (_OL_CONNECTION_OFFLINE, _OL_CONNECTION_DISCONNECTED):
+    if sessao["offline"] or sessao["exchange_connection_mode"] in (OL_CONNECTION_OFFLINE, OL_CONNECTION_DISCONNECTED):
         raise RuntimeError(
             "O Microsoft Outlook Clássico está em modo 'Trabalhar Offline' ou desconectado da rede.\n"
             "No Outlook Clássico, acesse a aba 'Enviar/Receber' e desative 'Trabalhar Offline' antes de enviar os e-mails."

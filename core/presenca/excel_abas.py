@@ -1,0 +1,562 @@
+"""Formatação específica e injeção de fórmulas dinâmicas por aba no workbook OpenPyXL."""
+
+import math
+from typing import Any, Dict, List, Optional, Tuple
+
+from openpyxl.formatting.rule import CellIsRule
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
+
+from core.presenca.excel_helpers import (
+    alinhamento_central,
+    alinhamento_esquerda,
+    aplicar_estilo_linha_chave_valor,
+    atribuir_formula_com_cache,
+    borda_fina_cinza,
+    converter_valor_numerico,
+    encontrar_coluna,
+    listar_cabecalhos,
+    mapear_linhas_por_rotulo,
+)
+from core.presenca.tempo_texto import tempo_em_segundos
+
+
+def _obter_colunas_encontros_presencas(workbook) -> Tuple[List[str], List[str]]:
+    """Mapeia colunas de duração e comparecimento da aba 'Presenças'."""
+    cols_dur: List[str] = []
+    cols_comp: List[str] = []
+    if "Presenças" not in workbook.sheetnames:
+        return cols_dur, cols_comp
+
+    ws_pres = workbook["Presenças"]
+    num_enc = (ws_pres.max_column - 1) // 2
+    for idx in range(1, num_enc + 1):
+        col_dur_idx = 2 * idx
+        col_comp_idx = 2 * idx + 1
+        if col_comp_idx <= ws_pres.max_column:
+            cols_dur.append(get_column_letter(col_dur_idx))
+            cols_comp.append(get_column_letter(col_comp_idx))
+    return cols_dur, cols_comp
+
+
+def _injetar_formulas_linha_certificacao(
+    planilha,
+    num_linha: int,
+    cols: Dict[str, Optional[str]],
+    refs: Dict[str, int],
+    col_fim: Optional[str],
+    has_dur: bool,
+    has_comp: bool,
+    mapa_cacheados: Optional[Dict[str, Dict[str, Any]]],
+) -> None:
+    """Injeta as fórmulas de uma linha de participante na aba 'Certificação'."""
+    col_pres, col_ch, col_pct_ch = cols["pres"], cols["ch"], cols["pct_ch"]
+    col_apto_ch, col_apto_pres, col_apto_ambos = cols["apto_ch"], cols["apto_pres"], cols["apto_ambos"]
+
+    especs = [
+        (col_pres, bool(has_comp and col_fim),
+         f'=COUNTIFS(\'Presenças\'!B{num_linha}:{col_fim}{num_linha}, "?*", \'Presenças\'!B{num_linha}:{col_fim}{num_linha}, "<>Ausente")', "0"),
+        (col_ch, bool(has_dur and col_fim),
+         f"=SUMIF('Presenças'!$B$1:${col_fim}$1, \"Encontro*\", 'Presenças'!B{num_linha}:{col_fim}{num_linha})", "[h]:mm:ss"),
+        (col_pct_ch, bool(col_ch),
+         f"=IF('Informações do Curso'!$B${refs['ch_info']}>0, ({col_ch}{num_linha}*24)/'Informações do Curso'!$B${refs['ch_info']}, 0)", "0.0%"),
+        (col_apto_ch, bool(col_pct_ch),
+         f'=IF({col_pct_ch}{num_linha}>=\'Informações do Curso\'!$B${refs["pct_ch_info"]}, "APTO", "NÃO APTO")', None),
+        (col_apto_pres, bool(col_pres),
+         f"=IF({col_pres}{num_linha}>=MAX(1, ROUNDUP('Custos'!$B${refs['enc_custos']} * 'Informações do Curso'!$B${refs['pct_enc_info']}, 0)), \"APTO\", \"NÃO APTO\")", None),
+        (col_apto_ambos, bool(col_apto_ch and col_apto_pres),
+         f'=IF(AND({col_apto_ch}{num_linha}="APTO", {col_apto_pres}{num_linha}="APTO"), "APTO", "NÃO APTO")', None),
+    ]
+    for col_dest, condicao, formula, fmt in especs:
+        if col_dest and condicao:
+            atribuir_formula_com_cache(planilha, planilha[f"{col_dest}{num_linha}"], formula, mapa_cacheados, number_format=fmt, centralizar=True)
+
+
+def _aplicar_formatacao_condicional_aptidao(
+    planilha,
+    col_apto_ch: Optional[str],
+    col_apto_ambos: Optional[str],
+    estilos: Dict[str, Any],
+) -> None:
+    """Adiciona regras de formatação condicional APTO / NÃO APTO na aba 'Certificação'."""
+    if not (col_apto_ch and col_apto_ambos and planilha.max_row >= 2):
+        return
+    faixa = f"{col_apto_ch}2:{col_apto_ambos}{planilha.max_row}"
+    for texto_alvo, chave_estilo in (('"APTO"', "apto"), ('"NÃO APTO"', "nao_apto")):
+        planilha.conditional_formatting.add(
+            faixa,
+            CellIsRule(
+                operator="equal",
+                formula=[texto_alvo],
+                stopIfTrue=True,
+                fill=estilos[f"{chave_estilo}_fill"],
+                font=estilos[f"{chave_estilo}_font"],
+            ),
+        )
+
+
+def formatar_aba_certificacao(planilha, estilos, workbook=None, mapa_cacheados=None):
+    """
+    Aplica formatação específica e refinada para a aba 'Certificação',
+    injetando fórmulas dinâmicas e regras de formatação condicional para as colunas de Aptidão.
+    """
+    if workbook is None:
+        return
+
+    cabs = listar_cabecalhos(planilha)
+    cols = {
+        "pres": encontrar_coluna(cabs, exatos=("Presenças",)),
+        "ch": encontrar_coluna(cabs, exatos=("CH Total",)),
+        "pct_ch": encontrar_coluna(cabs, exatos=("% da CH Total",)),
+        "apto_ch": encontrar_coluna(cabs, exatos=("Apto por CH", "Apto ao Certificado")),
+        "apto_pres": encontrar_coluna(cabs, prefixos=("Apto por Presença", "Apto por Encontros")),
+        "apto_ambos": encontrar_coluna(cabs, exatos=("Apto em Ambos",)),
+    }
+
+    mapa_info = mapear_linhas_por_rotulo(workbook["Informações do Curso"]) if "Informações do Curso" in workbook.sheetnames else {}
+    mapa_custos = mapear_linhas_por_rotulo(workbook["Custos"]) if "Custos" in workbook.sheetnames else {}
+    refs = {
+        "ch_info": mapa_info.get("Carga Horária", 3),
+        "pct_ch_info": mapa_info.get("Percentual Mínimo de Carga Horária", 8),
+        "pct_enc_info": mapa_info.get("Percentual Mínimo de Presença em Encontros", 9),
+        "enc_custos": mapa_custos.get("Quantidade de encontros", 6),
+    }
+
+    cols_dur_pres, cols_comp_pres = _obter_colunas_encontros_presencas(workbook)
+    col_fim = cols_comp_pres[-1] if cols_comp_pres else (cols_dur_pres[-1] if cols_dur_pres else None)
+
+    for num_linha in range(2, planilha.max_row + 1):
+        _injetar_formulas_linha_certificacao(
+            planilha=planilha,
+            num_linha=num_linha,
+            cols=cols,
+            refs=refs,
+            col_fim=col_fim,
+            has_dur=bool(cols_dur_pres),
+            has_comp=bool(cols_comp_pres),
+            mapa_cacheados=mapa_cacheados,
+        )
+
+    _aplicar_formatacao_condicional_aptidao(planilha, cols["apto_ch"], cols["apto_ambos"], estilos)
+
+
+def formatar_aba_interacoes_participante(planilha, estilos, workbook=None, mapa_cacheados=None):
+    """
+    Aplica formatação específica e refinada para a aba 'Interações por participante',
+    injetando fórmulas dinâmicas para 'Qtd Presenças', '% Câmera' e '% Microfone'.
+    """
+    if workbook is None:
+        return
+
+    cabs = listar_cabecalhos(planilha)
+    col_pres = encontrar_coluna(cabs, exatos=("Qtd Presenças", "Quantidade de presenças", "Presenças"))
+    col_cam = encontrar_coluna(cabs, exatos=("Câmera", "Presenças com câmera"))
+    col_pct_cam = encontrar_coluna(cabs, exatos=("% Câmera", "Percentual Câmera"))
+    col_mic = encontrar_coluna(cabs, exatos=("Microfone", "Presenças com microfone"))
+    col_pct_mic = encontrar_coluna(cabs, exatos=("% Microfone", "Percentual Microfone"))
+
+    col_pres_cert = "D"
+    if "Certificação" in workbook.sheetnames:
+        cabs_cert = listar_cabecalhos(workbook["Certificação"])
+        col_pres_cert = encontrar_coluna(cabs_cert, exatos=("Presenças",), default="D", primeiro=True) or "D"
+
+    for num_linha in range(2, planilha.max_row + 1):
+        especs = [
+            (col_pres, True, f"='Certificação'!{col_pres_cert}{num_linha}", "0"),
+            (col_pct_cam, bool(col_cam and col_pres), f"=IF({col_pres}{num_linha}>0, {col_cam}{num_linha}/{col_pres}{num_linha}, 0)", "0.0%"),
+            (col_pct_mic, bool(col_mic and col_pres), f"=IF({col_pres}{num_linha}>0, {col_mic}{num_linha}/{col_pres}{num_linha}, 0)", "0.0%"),
+        ]
+        for col_dest, cond, formula, fmt in especs:
+            if col_dest and cond:
+                atribuir_formula_com_cache(planilha, planilha[f"{col_dest}{num_linha}"], formula, mapa_cacheados, number_format=fmt, centralizar=True)
+
+
+def formatar_aba_interacoes_encontro(planilha, estilos, workbook=None, mapa_cacheados=None):
+    """
+    Aplica formatação específica e refinada para a aba 'Interações por encontro',
+    injetando fórmulas dinâmicas para 'Tempo Médio' e 'Presentes' (formato 'x de y').
+    """
+    if workbook is None:
+        return
+
+    cabs = listar_cabecalhos(planilha)
+    col_tm = encontrar_coluna(cabs, exatos=("Tempo Médio", "Tempo médio"))
+    col_presentes = encontrar_coluna(cabs, exatos=("Presentes",))
+
+    mapa_ind = mapear_linhas_por_rotulo(workbook["Indicadores"]) if "Indicadores" in workbook.sheetnames else {}
+    r_conv = mapa_ind.get("Convidados a participar", 2)
+
+    for num_linha in range(2, planilha.max_row + 1):
+        idx_encontro = num_linha - 1
+        col_dur_letter = get_column_letter(2 * idx_encontro)
+        col_comp_letter = get_column_letter(2 * idx_encontro + 1)
+
+        if col_tm:
+            atribuir_formula_com_cache(
+                planilha,
+                planilha[f"{col_tm}{num_linha}"],
+                f"=IFERROR(AVERAGEIF('Presenças'!{col_dur_letter}:{col_dur_letter}, \">0\"), 0)",
+                mapa_cacheados,
+                number_format="hh:mm:ss",
+                centralizar=True,
+            )
+        if col_presentes:
+            atribuir_formula_com_cache(
+                planilha,
+                planilha[f"{col_presentes}{num_linha}"],
+                f"=COUNTIFS('Presenças'!{col_comp_letter}:{col_comp_letter}, \"<>Ausente\", "
+                f"'Presenças'!{col_comp_letter}:{col_comp_letter}, \"<>\") & \" de \" & Indicadores!$B${r_conv}",
+                mapa_cacheados,
+                centralizar=True,
+            )
+
+
+def _vincular_indicadores_certificacao(
+    planilha,
+    ws_cert,
+    mapa_linhas: Dict[str, int],
+    mapa_cacheados: Optional[Dict[str, Dict[str, Any]]],
+) -> None:
+    """Injeta fórmulas em 'Indicadores' referenciando a aba 'Certificação'."""
+    cabs = listar_cabecalhos(ws_cert)
+    col_nome = encontrar_coluna(cabs, exatos=("nome", "participante", "servidor"), case_insensitive=True, default="A") or "A"
+    col_pres = encontrar_coluna(cabs, exatos=("Presenças",))
+    col_ch = encontrar_coluna(cabs, exatos=("CH Total",))
+    col_apto = encontrar_coluna(cabs, exatos=("Apto por CH", "Apto ao Certificado"))
+
+    formulas = [
+        ("Convidados a participar", True, f"=MAX(0, COUNTA('Certificação'!{col_nome}:{col_nome}) - 1)"),
+        ("Participantes totais", bool(col_pres), f'=COUNTIF(\'Certificação\'!{col_pres}:{col_pres}, ">=1")'),
+        ("Participantes certificados", bool(col_apto), f'=COUNTIF(\'Certificação\'!{col_apto}:{col_apto}, "APTO")'),
+        ("Tempo médio de participação", bool(col_ch), f'=IFERROR(AVERAGEIF(\'Certificação\'!{col_ch}:{col_ch}, ">0"), 0)'),
+    ]
+    for rotulo, condicao, formula in formulas:
+        if condicao and rotulo in mapa_linhas:
+            atribuir_formula_com_cache(planilha, planilha.cell(row=mapa_linhas[rotulo], column=2), formula, mapa_cacheados)
+
+
+def _vincular_indicadores_interacoes(
+    planilha,
+    ws_part,
+    mapa_linhas: Dict[str, int],
+    r_tot: int,
+    mapa_cacheados: Optional[Dict[str, Dict[str, Any]]],
+) -> None:
+    """Injeta fórmulas em 'Indicadores' referenciando 'Interações por participante'."""
+    cabs = listar_cabecalhos(ws_part)
+    col_cam = encontrar_coluna(cabs, exatos=("Câmera", "Presenças com câmera"))
+    col_mic = encontrar_coluna(cabs, exatos=("Microfone", "Presenças com microfone"))
+    col_reac = encontrar_coluna(cabs, exatos=("Total Reações", "Quantidade de reações"))
+    col_maos = encontrar_coluna(cabs, exatos=("Mãos levantadas", "Mãos"))
+
+    tem_tot = "Participantes totais" in mapa_linhas
+    formulas = [
+        ("Participações com Câmera", bool(col_cam and tem_tot), f'=IF(B{r_tot}>0, COUNTIF(\'Interações por participante\'!{col_cam}:{col_cam}, ">=1")/B{r_tot}, 0)'),
+        ("Participações com Microfone", bool(col_mic and tem_tot), f'=IF(B{r_tot}>0, COUNTIF(\'Interações por participante\'!{col_mic}:{col_mic}, ">=1")/B{r_tot}, 0)'),
+        ("Total de reações", bool(col_reac), f"=SUM('Interações por participante'!{col_reac}:{col_reac})"),
+        ("Total de mãos levantadas", bool(col_maos), f"=SUM('Interações por participante'!{col_maos}:{col_maos})"),
+    ]
+    for rotulo, condicao, formula in formulas:
+        if condicao and rotulo in mapa_linhas:
+            atribuir_formula_com_cache(planilha, planilha.cell(row=mapa_linhas[rotulo], column=2), formula, mapa_cacheados)
+
+
+def _estilizar_linhas_indicadores(planilha, estilos: Dict[str, Any]) -> None:
+    """Aplica bordas, zebra e formatação numérica/percentual nas linhas da aba 'Indicadores'."""
+    borda = borda_fina_cinza()
+    for num_linha in range(2, planilha.max_row + 1):
+        planilha.row_dimensions[num_linha].height = 24
+        cor_fundo = estilos["linha_par"] if num_linha % 2 == 0 else estilos["linha_impar"]
+        cel_ind = planilha.cell(row=num_linha, column=1)
+        cel_res = planilha.cell(row=num_linha, column=2)
+        aplicar_estilo_linha_chave_valor(cel_ind, cel_res, cor_fundo, borda)
+
+        ind_nome = str(cel_ind.value or "")
+        if any(termo in ind_nome for termo in ("Taxa", "Participações", "Porcentagem", "%")):
+            if not str(cel_res.value or "").startswith("="):
+                num_pct = converter_valor_numerico(cel_res.value, tokens_remover=("%",))
+                if num_pct is not None:
+                    cel_res.value = num_pct / 100.0 if num_pct > 1.0 else num_pct
+            cel_res.number_format = "0.0%"
+            cel_res.font = Font(name="Calibri", size=11, bold=True, color="000000")
+        elif "Tempo médio" in ind_nome:
+            cel_res.number_format = "hh:mm:ss"
+            cel_res.font = Font(name="Calibri", size=11, bold=False, color="000000")
+        else:
+            cel_res.font = Font(name="Calibri", size=11, bold=False, color="000000")
+
+
+def formatar_aba_indicadores(planilha, estilos, workbook=None, mapa_cacheados=None):
+    """Aplica formatação específica e refinada para a aba 'Indicadores', injetando fórmulas dinâmicas."""
+    planilha.row_dimensions[1].height = 28
+    mapa_linhas = mapear_linhas_por_rotulo(planilha)
+    r_conv = mapa_linhas.get("Convidados a participar", 2)
+    r_tot = mapa_linhas.get("Participantes totais", 3)
+    r_cert = mapa_linhas.get("Participantes certificados", 4)
+    r_taxa = mapa_linhas.get("Taxa de certificação", 7)
+
+    if workbook is not None:
+        if "Certificação" in workbook.sheetnames:
+            _vincular_indicadores_certificacao(planilha, workbook["Certificação"], mapa_linhas, mapa_cacheados)
+        if all(k in mapa_linhas for k in ("Taxa de certificação", "Convidados a participar", "Participantes certificados")):
+            atribuir_formula_com_cache(
+                planilha,
+                planilha.cell(row=r_taxa, column=2),
+                f"=IF(B{r_conv}>0, B{r_cert}/B{r_conv}, 0)",
+                mapa_cacheados,
+            )
+        if "Interações por participante" in workbook.sheetnames:
+            _vincular_indicadores_interacoes(planilha, workbook["Interações por participante"], mapa_linhas, r_tot, mapa_cacheados)
+
+    _estilizar_linhas_indicadores(planilha, estilos)
+
+
+def _vincular_formulas_custos(
+    planilha,
+    workbook,
+    mapa_linhas: Dict[str, int],
+    linhas_ref: Dict[str, int],
+    mapa_cacheados: Optional[Dict[str, Dict[str, Any]]],
+) -> None:
+    """Injeta vínculos entre a aba 'Custos' e as demais abas do workbook."""
+    if "Indicadores" in workbook.sheetnames:
+        mapa_ind = mapear_linhas_por_rotulo(workbook["Indicadores"])
+        vinculos_ind = [
+            ("Convidados a participar", linhas_ref["conv"], mapa_ind.get("Convidados a participar", 2)),
+            ("Participantes totais", linhas_ref["tot"], mapa_ind.get("Participantes totais", 3)),
+            ("Participantes certificados", linhas_ref["cert"], mapa_ind.get("Participantes certificados", 4)),
+            ("Tempo médio de participação realizado", linhas_ref["tm_real"], mapa_ind.get("Tempo médio de participação", 6)),
+        ]
+        for rotulo, r_dest, r_orig in vinculos_ind:
+            if rotulo in mapa_linhas:
+                atribuir_formula_com_cache(planilha, planilha.cell(row=r_dest, column=2), f"=Indicadores!B{r_orig}", mapa_cacheados)
+    elif "Certificação" in workbook.sheetnames and "Convidados a participar" in mapa_linhas:
+        cabs_cert = listar_cabecalhos(workbook["Certificação"])
+        col_nome = encontrar_coluna(cabs_cert, exatos=("nome", "participante", "servidor"), case_insensitive=True, default="A", primeiro=True) or "A"
+        atribuir_formula_com_cache(
+            planilha,
+            planilha.cell(row=linhas_ref["conv"], column=2),
+            f"=MAX(0, COUNTA('Certificação'!{col_nome}:{col_nome}) - 1)",
+            mapa_cacheados,
+        )
+
+    if "Interações por encontro" in workbook.sheetnames and "Quantidade de encontros" in mapa_linhas:
+        cabs_enc = listar_cabecalhos(workbook["Interações por encontro"])
+        col_id = encontrar_coluna(cabs_enc, exatos=("id", "encontro", "data"), case_insensitive=True, default="A", primeiro=True) or "A"
+        atribuir_formula_com_cache(
+            planilha,
+            planilha.cell(row=linhas_ref["encontros"], column=2),
+            f"=MAX(0, COUNTA('Interações por encontro'!{col_id}:{col_id}) - 1)",
+            mapa_cacheados,
+        )
+
+    if "Informações do Curso" in workbook.sheetnames and "Carga horária" in mapa_linhas:
+        mapa_info = mapear_linhas_por_rotulo(workbook["Informações do Curso"])
+        r_ch_info = mapa_info.get("Carga Horária", 3)
+        atribuir_formula_com_cache(
+            planilha,
+            planilha.cell(row=linhas_ref["ch_prev"], column=2),
+            f"='Informações do Curso'!$B${r_ch_info}/24",
+            mapa_cacheados,
+        )
+
+
+def _estilizar_linhas_custos(
+    planilha,
+    estilos: Dict[str, Any],
+    formulas_custos: Dict[str, str],
+    mapa_cacheados: Optional[Dict[str, Dict[str, Any]]],
+) -> None:
+    """Injeta fórmulas derivadas de custo e aplica estilos/formatos numéricos em 'Custos'."""
+    borda = borda_fina_cinza()
+    for num_linha in range(2, planilha.max_row + 1):
+        planilha.row_dimensions[num_linha].height = 24
+        cor_fundo = estilos["linha_par"] if num_linha % 2 == 0 else estilos["linha_impar"]
+        cel_item = planilha.cell(row=num_linha, column=1)
+        cel_val = planilha.cell(row=num_linha, column=2)
+        aplicar_estilo_linha_chave_valor(cel_item, cel_val, cor_fundo, borda)
+
+        item_nome = str(cel_item.value or "").strip()
+        if item_nome in formulas_custos:
+            atribuir_formula_com_cache(planilha, cel_val, formulas_custos[item_nome], mapa_cacheados)
+
+        if "Custo" in item_nome:
+            if not str(cel_val.value or "").startswith("="):
+                num_moeda = converter_valor_numerico(cel_val.value, tokens_remover=("R$", "r$"))
+                if num_moeda is not None:
+                    cel_val.value = num_moeda
+            cel_val.number_format = '"R$" #,##0.00'
+            cel_val.font = Font(name="Calibri", size=11, bold=(item_nome == "Custo total"), color="000000")
+        elif "Carga horária" in item_nome or "Tempo médio" in item_nome:
+            cel_val.number_format = "hh:mm:ss"
+            cel_val.font = Font(name="Calibri", size=11, bold=False, color="000000")
+        else:
+            cel_val.font = Font(name="Calibri", size=11, bold=False, color="000000")
+
+
+def formatar_aba_custos(planilha, estilos, workbook=None, mapa_cacheados=None):
+    """Aplica formatação específica e refinada para a aba 'Custos', injetando fórmulas dinâmicas."""
+    planilha.row_dimensions[1].height = 28
+    mapa_linhas = mapear_linhas_por_rotulo(planilha)
+    linhas_ref = {
+        "conv": mapa_linhas.get("Convidados a participar", 2),
+        "tot": mapa_linhas.get("Participantes totais", 3),
+        "cert": mapa_linhas.get("Participantes certificados", 4),
+        "custo": mapa_linhas.get("Custo total", 5),
+        "encontros": mapa_linhas.get("Quantidade de encontros", 6),
+        "ch_prev": mapa_linhas.get("Carga horária", 7),
+        "ch_real": mapa_linhas.get("Carga horária realizada", 8),
+        "tm_real": mapa_linhas.get("Tempo médio de participação realizado", mapa_linhas.get("Tempo médio de participação", 9)),
+    }
+
+    if workbook is not None:
+        _vincular_formulas_custos(planilha, workbook, mapa_linhas, linhas_ref, mapa_cacheados)
+
+    r_conv, r_tot, r_cert = linhas_ref["conv"], linhas_ref["tot"], linhas_ref["cert"]
+    r_custo, r_encontros = linhas_ref["custo"], linhas_ref["encontros"]
+    r_ch_prev, r_ch_real, r_tm_real = linhas_ref["ch_prev"], linhas_ref["ch_real"], linhas_ref["tm_real"]
+    formulas_custos = {
+        "Custo por convidado": f"=IF(B{r_conv}>0, B{r_custo}/B{r_conv}, 0)",
+        "Custo por participante": f"=IF(B{r_tot}>0, B{r_custo}/B{r_tot}, 0)",
+        "Custo por certificado": f"=IF(B{r_cert}>0, B{r_custo}/B{r_cert}, 0)",
+        "Custo por encontro": f"=IF(B{r_encontros}>0, B{r_custo}/B{r_encontros}, 0)",
+        "Custo por hora prevista": f"=IF(B{r_ch_prev}*24>0, B{r_custo}/(B{r_ch_prev}*24), 0)",
+        "Custo por hora realizada": f"=IF(B{r_ch_real}*24>0, B{r_custo}/(B{r_ch_real}*24), IF(B{r_ch_prev}*24>0, B{r_custo}/(B{r_ch_prev}*24), 0))",
+        "Custo por hora de participação média": f"=IF(B{r_tm_real}*24>0, B{r_custo}/(B{r_tm_real}*24), 0)",
+    }
+    _estilizar_linhas_custos(planilha, estilos, formulas_custos, mapa_cacheados)
+
+
+def _extrair_datas_encontros_workbook(workbook) -> Optional[List[str]]:
+    """Extrai lista de datas a partir da aba 'Interações por encontro', se presente."""
+    if "Interações por encontro" not in workbook.sheetnames:
+        return None
+    sheet_int = workbook["Interações por encontro"]
+    col_data_idx = next(
+        (c for c in range(1, sheet_int.max_column + 1) if str(sheet_int.cell(row=1, column=c).value).strip() == "Data"),
+        None,
+    )
+    if col_data_idx is None:
+        return None
+    return [
+        str(val).strip() if (val := sheet_int.cell(row=r, column=col_data_idx).value) is not None else ""
+        for r in range(2, sheet_int.max_row + 1)
+    ]
+
+
+def _mesclar_cabecalhos_presencas(
+    planilha,
+    num_encontros: int,
+    datas_encontros: Optional[List[str]],
+    estilos: Dict[str, Any],
+) -> None:
+    """Mescla cabeçalhos 'Encontro n — data' e aplica estilo da linha 1 na aba 'Presenças'."""
+    for idx in range(1, num_encontros + 1):
+        col_inicio, col_fim = 2 * idx, 2 * idx + 1
+        if col_fim > planilha.max_column:
+            break
+        data_str = str(datas_encontros[idx - 1] or "").strip() if datas_encontros and idx - 1 < len(datas_encontros) else ""
+        titulo = f"Encontro {idx} — {data_str}" if data_str else f"Encontro {idx}"
+
+        planilha.cell(row=1, column=col_inicio, value=titulo)
+        planilha.cell(row=1, column=col_fim, value=None)
+
+        faixa = f"{get_column_letter(col_inicio)}1:{get_column_letter(col_fim)}1"
+        if not any(str(r) == faixa for r in planilha.merged_cells.ranges):
+            planilha.merge_cells(start_row=1, start_column=col_inicio, end_row=1, end_column=col_fim)
+
+    alinh_centro = alinhamento_central()
+    for col_idx in range(1, planilha.max_column + 1):
+        cel = planilha.cell(row=1, column=col_idx)
+        cel.fill = estilos["cabecalho_fill"]
+        cel.font = estilos["cabecalho_font"]
+        cel.alignment = alinh_centro
+
+
+def _estilizar_linhas_presencas(planilha, num_encontros: int, estilos: Dict[str, Any]) -> None:
+    """Aplica zebra, formato hh:mm:ss e destaque de Ausente/Justificado na aba 'Presenças'."""
+    alinh_esq = alinhamento_esquerda()
+    alinh_centro = alinhamento_central()
+    fonte_negrito = Font(name="Calibri", size=11, bold=True, color="000000")
+    fonte_normal = Font(name="Calibri", size=11, bold=False, color="000000")
+    fonte_just_comp = Font(name="Calibri", size=11, italic=True, bold=True, color="9C6500")
+    fonte_just_dur = Font(name="Calibri", size=11, italic=True, color="9C6500")
+
+    for num_linha in range(2, planilha.max_row + 1):
+        cor_linha = estilos["linha_par"] if num_linha % 2 == 0 else estilos["linha_impar"]
+        for col_idx in range(1, planilha.max_column + 1):
+            cel = planilha.cell(row=num_linha, column=col_idx)
+            cel.fill = cor_linha
+            cel.alignment = alinh_esq if col_idx == 1 else alinh_centro
+
+        for idx in range(1, num_encontros + 1):
+            col_dur, col_comp = 2 * idx, 2 * idx + 1
+            if col_comp > planilha.max_column:
+                continue
+            cel_dur = planilha.cell(row=num_linha, column=col_dur)
+            cel_comp = planilha.cell(row=num_linha, column=col_comp)
+            if cel_dur.value is not None:
+                if isinstance(cel_dur.value, str) and ":" in cel_dur.value:
+                    cel_dur.value = tempo_em_segundos(cel_dur.value) / 86400.0
+                cel_dur.number_format = "hh:mm:ss"
+
+            status_u = str(cel_comp.value).strip().upper()
+            if status_u == "AUSENTE":
+                cel_comp.font = fonte_negrito
+                cel_dur.font = fonte_negrito
+            elif status_u == "JUSTIFICADO":
+                cel_comp.font = fonte_just_comp
+                cel_dur.font = fonte_just_dur
+            else:
+                cel_comp.font = fonte_normal
+                cel_dur.font = fonte_normal
+
+
+def _ajustar_larguras_presencas(planilha, num_encontros: int) -> None:
+    """Ajusta larguras das colunas da aba 'Presenças' considerando os títulos mesclados."""
+    maior_nome = max((len(str(c.value)) for c in planilha["A"] if c.value is not None), default=0)
+    planilha.column_dimensions["A"].width = min(max(maior_nome + 3, 12), 50)
+
+    def _tam_dur(val) -> int:
+        return 8 if isinstance(val, (int, float)) else len(str(val or ""))
+
+    for idx in range(1, num_encontros + 1):
+        col_dur, col_comp = 2 * idx, 2 * idx + 1
+        if col_comp > planilha.max_column:
+            break
+        titulo = str(planilha.cell(row=1, column=col_dur).value or "")
+        maior_dur = max((_tam_dur(planilha.cell(row=r, column=col_dur).value) for r in range(2, planilha.max_row + 1)), default=8)
+        maior_comp = max((len(str(planilha.cell(row=r, column=col_comp).value or "")) for r in range(2, planilha.max_row + 1)), default=8)
+
+        min_w_dur = max(maior_dur + 3, 10)
+        min_w_comp = max(maior_comp + 3, 11)
+        w_total = max(len(titulo) + 3, min_w_dur + min_w_comp)
+        w_dur = max(min_w_dur, math.ceil(w_total / 2))
+        w_comp = max(min_w_comp, w_total - w_dur)
+
+        planilha.column_dimensions[get_column_letter(col_dur)].width = w_dur
+        planilha.column_dimensions[get_column_letter(col_comp)].width = w_comp
+
+
+def formatar_aba_presencas(
+    planilha,
+    workbook,
+    estilos: Dict[str, Any],
+    datas_encontros: Optional[List[str]] = None,
+):
+    """
+    Aplica formatação específica e refinada para a aba 'Presenças':
+    - Mescla os títulos 'Encontro n' e 'Comparecimento n' em um título único por encontro contendo ID e data.
+    - Centraliza as colunas de duração e comparecimento e destaca ausências/justificativas.
+    - Converte durações em tempo nativo do Excel ('hh:mm:ss') e ajusta larguras.
+    """
+    if datas_encontros is None:
+        datas_encontros = _extrair_datas_encontros_workbook(workbook)
+
+    num_encontros = (planilha.max_column - 1) // 2
+    if num_encontros < 1:
+        return
+
+    _mesclar_cabecalhos_presencas(planilha, num_encontros, datas_encontros, estilos)
+    _estilizar_linhas_presencas(planilha, num_encontros, estilos)
+    _ajustar_larguras_presencas(planilha, num_encontros)

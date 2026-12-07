@@ -1,0 +1,262 @@
+"""Importação de listas, pré-leitura de resumos para autopreenchimento e horários dos encontros."""
+
+from pathlib import Path
+from typing import List, Union
+
+from core.app_paths import (
+    garantir_estrutura_curso,
+    obter_caminho_curso_json,
+    obter_pasta_convidados_curso,
+    obter_pasta_presencas_curso,
+)
+from core.caminhos import (
+    copiar_arquivo_com_fallback,
+    existe_com_fallback,
+    sanitizar_nome_arquivo,
+)
+from core.config import (
+    CursoConfig,
+    EncontroConfig,
+    carregar_curso_json,
+    format_time_str,
+    parse_time,
+    salvar_curso_json,
+)
+from core.cursos_repo.repositorio import _limpar_arquivo
+from core.validator import listar_arquivos_validos
+
+
+def extrair_metadados_resumo_presenca(arquivo: Path) -> EncontroConfig:
+    """
+    Lê rapidamente a Seção '1. Resumo' de uma lista de presença do Teams
+    para pré-preenchimento de data, tempo médio e horários de início/término.
+    """
+    from core.presenca import extrair_datetime_resumo, ler_resumo_reuniao
+
+    resumo = ler_resumo_reuniao(arquivo)
+    data_str = resumo.get("data", "") or ""
+    horario_inicio = resumo.get("horario_inicio", "") or ""
+    horario_fim = resumo.get("horario_fim", "") or ""
+    if horario_inicio and horario_fim:
+        try:
+            if parse_time(horario_fim) <= parse_time(horario_inicio):
+                horario_fim = ""
+        except Exception:
+            horario_fim = ""
+
+    hora_ini_raw = resumo.get("hora_inicio_raw", "") or ""
+    if not data_str and hora_ini_raw:
+        dt_ini = extrair_datetime_resumo(hora_ini_raw)
+        if dt_ini is not None:
+            data_str = dt_ini.strftime("%d/%m/%Y")
+
+    return EncontroConfig(
+        arquivo=arquivo.name,
+        data_detectada=data_str,
+        tempo_medio_segundos=int(resumo.get("tempo_medio_segundos", 0) or 0),
+        duracao_segundos=int(resumo.get("duracao_segundos", 0) or 0),
+        horario_inicio=horario_inicio,
+        horario_fim=horario_fim,
+    )
+
+
+def _segundos_para_horas_arredondadas(total_segundos: int) -> float:
+    if total_segundos <= 0:
+        return 0.0
+    horas = round(total_segundos / 3600.0, 2)
+    return int(horas) if horas.is_integer() else horas
+
+
+def sincronizar_encontros_e_autopreencher(
+    diretorio_curso: Path,
+    forcar_recalculo: bool = False,
+) -> CursoConfig:
+    """
+    Reconcilia os arquivos em entrada/presencas/ com curso.json em ordem cronológica,
+    pré-preenchendo carga horária, datas e horários de início/fim a partir do '1. Resumo'.
+    """
+    from core.presenca import ordenar_arquivos_presenca
+
+    caminho_json = obter_caminho_curso_json(diretorio_curso)
+    cfg = carregar_curso_json(caminho_json)
+    pasta_pres = obter_pasta_presencas_curso(diretorio_curso)
+
+    arquivos = listar_arquivos_validos(pasta_pres, (".csv", ".tsv", ".txt"))
+    arquivos_ordenados = ordenar_arquivos_presenca(arquivos) if arquivos else []
+
+    existentes_por_arq = {e.arquivo: e for e in cfg.encontros}
+    novos_encontros: List[EncontroConfig] = []
+
+    for arq in arquivos_ordenados:
+        meta = extrair_metadados_resumo_presenca(arq)
+        anterior = existentes_por_arq.get(arq.name)
+        if anterior is not None and not forcar_recalculo:
+            if anterior.horario_inicio:
+                meta.horario_inicio = anterior.horario_inicio
+            if anterior.horario_fim:
+                meta.horario_fim = anterior.horario_fim
+        novos_encontros.append(meta)
+
+    cfg.encontros = novos_encontros
+
+    if forcar_recalculo:
+        cfg.campos_editados_manualmente = []
+
+    editados = set(cfg.campos_editados_manualmente)
+
+    if novos_encontros:
+        total_medio_seg = sum(e.tempo_medio_segundos for e in novos_encontros)
+        if "carga_horaria" not in editados and total_medio_seg > 0:
+            cfg.carga_horaria = _segundos_para_horas_arredondadas(total_medio_seg)
+
+        datas_validas = [e.data_detectada for e in novos_encontros if e.data_detectada]
+        if datas_validas:
+            if "data_inicio" not in editados:
+                cfg.data_inicio = datas_validas[0]
+            if "data_fim" not in editados:
+                cfg.data_fim = datas_validas[-1]
+            if "data_emissao" not in editados:
+                cfg.data_emissao = datas_validas[-1]
+    else:
+        if "carga_horaria" not in editados:
+            cfg.carga_horaria = 0.0
+        if "data_inicio" not in editados:
+            cfg.data_inicio = ""
+        if "data_fim" not in editados:
+            cfg.data_fim = ""
+        if "data_emissao" not in editados:
+            cfg.data_emissao = ""
+
+    salvar_curso_json(caminho_json, cfg)
+    return cfg
+
+
+def importar_convidados(diretorio_curso: Path, origem: Union[str, Path]) -> CursoConfig:
+    """Importa a lista de convidados (.csv) copiando para entrada/convidados/convidados.csv."""
+    origem_path = Path(origem)
+    if not existe_com_fallback(origem_path) or not origem_path.is_file():
+        raise FileNotFoundError(f"Arquivo de convidados não encontrado: {origem_path}")
+    if origem_path.name.startswith("~$"):
+        raise ValueError("Arquivo temporário inválido (~$).")
+    if origem_path.suffix.lower() != ".csv":
+        raise ValueError("A lista de convidados deve estar no formato .csv.")
+
+    garantir_estrutura_curso(diretorio_curso)
+    pasta_conv = obter_pasta_convidados_curso(diretorio_curso)
+    for antigo in listar_arquivos_validos(pasta_conv, (".csv",)):
+        _limpar_arquivo(antigo)
+
+    destino = pasta_conv / "convidados.csv"
+    copiar_arquivo_com_fallback(origem_path, destino)
+
+    caminho_json = obter_caminho_curso_json(diretorio_curso)
+    cfg = carregar_curso_json(caminho_json)
+    cfg.convidados_nome_original = origem_path.name
+    salvar_curso_json(caminho_json, cfg)
+    return cfg
+
+
+def remover_convidados(diretorio_curso: Path) -> CursoConfig:
+    """Remove a lista de convidados importada do curso."""
+    pasta_conv = obter_pasta_convidados_curso(diretorio_curso)
+    for arq in listar_arquivos_validos(pasta_conv, (".csv",)):
+        _limpar_arquivo(arq)
+
+    caminho_json = obter_caminho_curso_json(diretorio_curso)
+    cfg = carregar_curso_json(caminho_json)
+    cfg.convidados_nome_original = ""
+    salvar_curso_json(caminho_json, cfg)
+    return cfg
+
+
+def importar_listas_presenca(
+    diretorio_curso: Path,
+    origens: List[Union[str, Path]],
+    forcar_recalculo: bool = False,
+) -> CursoConfig:
+    """Copia uma ou mais listas de presença (.csv/.tsv/.txt) para entrada/presencas/ e autopreenche."""
+    garantir_estrutura_curso(diretorio_curso)
+    pasta_pres = obter_pasta_presencas_curso(diretorio_curso)
+
+    for item in origens:
+        origem_path = Path(item)
+        if not existe_com_fallback(origem_path) or not origem_path.is_file():
+            raise FileNotFoundError(f"Lista de presença não encontrada: {origem_path}")
+        if origem_path.name.startswith("~$"):
+            continue
+        ext = origem_path.suffix.lower()
+        if ext not in (".csv", ".tsv", ".txt"):
+            raise ValueError(f"Formato inválido para lista de presença '{origem_path.name}'. Use .csv, .tsv ou .txt.")
+
+        nome_limpo = sanitizar_nome_arquivo(origem_path.stem) + ext
+        destino = pasta_pres / nome_limpo
+        copiar_arquivo_com_fallback(origem_path, destino)
+
+    return sincronizar_encontros_e_autopreencher(diretorio_curso, forcar_recalculo=forcar_recalculo)
+
+
+def remover_lista_presenca(diretorio_curso: Path, nome_arquivo: str) -> CursoConfig:
+    """Remove uma lista de presença e suas justificativas associadas, atualizando o curso."""
+    pasta_pres = obter_pasta_presencas_curso(diretorio_curso)
+    alvo = pasta_pres / nome_arquivo
+    if existe_com_fallback(alvo):
+        _limpar_arquivo(alvo)
+
+    caminho_json = obter_caminho_curso_json(diretorio_curso)
+    cfg = carregar_curso_json(caminho_json)
+    cfg.justificativas = [j for j in cfg.justificativas if j.arquivo_encontro != nome_arquivo]
+    salvar_curso_json(caminho_json, cfg)
+
+    return sincronizar_encontros_e_autopreencher(diretorio_curso)
+
+
+def atualizar_horario_encontro(
+    diretorio_curso: Path,
+    nome_arquivo: str,
+    horario_inicio: str,
+    horario_fim: str,
+) -> CursoConfig:
+    """Atualiza o horário de início e término de um encontro específico."""
+    caminho_json = obter_caminho_curso_json(diretorio_curso)
+    cfg = carregar_curso_json(caminho_json)
+
+    ini_fmt = format_time_str(parse_time(horario_inicio)) if str(horario_inicio).strip() else ""
+    fim_fmt = format_time_str(parse_time(horario_fim)) if str(horario_fim).strip() else ""
+    if ini_fmt and fim_fmt and parse_time(fim_fmt) <= parse_time(ini_fmt):
+        raise ValueError("O horário de término deve ser posterior ao horário de início.")
+
+    encontrado = False
+    for enc in cfg.encontros:
+        if enc.arquivo == nome_arquivo:
+            enc.horario_inicio = ini_fmt
+            enc.horario_fim = fim_fmt
+            encontrado = True
+            break
+
+    if not encontrado:
+        raise FileNotFoundError(f"Encontro não encontrado no curso: {nome_arquivo}")
+
+    salvar_curso_json(caminho_json, cfg)
+    return cfg
+
+
+def aplicar_horario_para_todos_encontros(
+    diretorio_curso: Path,
+    horario_inicio: str,
+    horario_fim: str,
+) -> CursoConfig:
+    """Define o mesmo horário de início e fim para todas as listas de presença do curso."""
+    caminho_json = obter_caminho_curso_json(diretorio_curso)
+    cfg = carregar_curso_json(caminho_json)
+
+    ini_fmt = format_time_str(parse_time(horario_inicio)) if str(horario_inicio).strip() else ""
+    fim_fmt = format_time_str(parse_time(horario_fim)) if str(horario_fim).strip() else ""
+    if ini_fmt and fim_fmt and parse_time(fim_fmt) <= parse_time(ini_fmt):
+        raise ValueError("O horário de término deve ser posterior ao horário de início.")
+
+    for enc in cfg.encontros:
+        enc.horario_inicio = ini_fmt
+        enc.horario_fim = fim_fmt
+
+    salvar_curso_json(caminho_json, cfg)
+    return cfg
