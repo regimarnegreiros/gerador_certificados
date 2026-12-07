@@ -2171,7 +2171,7 @@ class TestGeradorCertificados(unittest.TestCase):
 
         # 1. Garante que core/ui.py foi removido e nenhum módulo core/ o referencia
         self.assertFalse((diretorio_raiz / "core" / "ui.py").exists())
-        for py_arq in (diretorio_raiz / "core").glob("*.py"):
+        for py_arq in (diretorio_raiz / "core").rglob("*.py"):
             conteudo = py_arq.read_text(encoding="utf-8")
             self.assertNotIn("core.ui", conteudo)
             self.assertNotIn("seguro_print", conteudo)
