@@ -23,6 +23,7 @@ from core.presenca.excel_abas import (
     formatar_aba_interacoes_participante,
     formatar_aba_presencas,
 )
+from core.presenca.excel_helpers import borda_fina_cinza
 
 
 def criar_estilos() -> Dict[str, Any]:
@@ -153,12 +154,7 @@ def formatar_linhas(planilha, estilos):
 
 def formatar_aba_informacoes(planilha, estilos):
     """Aplica formatação específica e refinada para a aba 'Informações do Curso'."""
-    borda_celula = Border(
-        left=Side(style="thin", color="D9D9D9"),
-        right=Side(style="thin", color="D9D9D9"),
-        top=Side(style="thin", color="D9D9D9"),
-        bottom=Side(style="thin", color="D9D9D9"),
-    )
+    borda_celula = borda_fina_cinza()
     planilha.row_dimensions[1].height = 28
 
     for num_linha in range(2, planilha.max_row + 1):
