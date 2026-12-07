@@ -203,14 +203,14 @@ class TestDiagnostico(TempDirTestCase):
         # e só orienta abrir/desativar se Dispatch falhar; se Dispatch funcionar, envia sem pedir ao usuário abrir antes!
         with patch.object(email_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
              patch.object(email_mod.win32, "Dispatch", return_value=fake_outlook_ok), \
-             patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
-             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
+             patch.object(diag_mod, "novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "listar_processos_em_execucao", return_value=set()):
             self.assertIs(email_mod.conectar_outlook(), fake_outlook_ok)
 
         with patch.object(email_mod.win32, "GetActiveObject", side_effect=Exception("fechado")), \
              patch.object(email_mod.win32, "Dispatch", side_effect=Exception("falha COM")), \
-             patch.object(diag_mod, "_novo_outlook_ativado_registro", return_value=True), \
-             patch.object(diag_mod, "_listar_processos_em_execucao", return_value=set()):
+             patch.object(diag_mod, "novo_outlook_ativado_registro", return_value=True), \
+             patch.object(diag_mod, "listar_processos_em_execucao", return_value=set()):
             with self.assertRaises(RuntimeError) as ctx_n:
                 email_mod.conectar_outlook()
         msg_n = str(ctx_n.exception).lower()
