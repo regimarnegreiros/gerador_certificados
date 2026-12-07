@@ -48,7 +48,8 @@ from core.presenca import (
 )
 from core.validator import ValidationError, validar_estrutura_curso
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import BannerAvisoDesatualizadoWidget, TabelaMatrizNomeCongelado, ajustar_colunas_tabela, repolish_widget
+from gui.widgets.controls import BannerAvisoDesatualizadoWidget, repolish_widget
+from gui.widgets.tables import TabelaMatrizNomeCongelado, ajustar_colunas_tabela
 from gui.widgets.time_input import CampoDuracaoTimeEdit
 from gui.workers import BaseTaskWorker
 

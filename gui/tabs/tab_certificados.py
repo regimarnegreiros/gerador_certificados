@@ -50,12 +50,11 @@ from core.diagnostico import (
 from core.emails import localizar_certificado_pdf
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import (
-    BannerAvisoDesatualizadoWidget,
+from gui.widgets.controls import BannerAvisoDesatualizadoWidget, repolish_widget
+from gui.widgets.tables import (
     TabelaResponsiva,
     ajustar_colunas_tabela,
     criar_botoes_acao_tabela,
-    repolish_widget,
 )
 from gui.widgets.diagnostico_dialog import BannerDiagnosticoWidget, exibir_bloqueios_se_houver
 from gui.workers import BaseTaskWorker

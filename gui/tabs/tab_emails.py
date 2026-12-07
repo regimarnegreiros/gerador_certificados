@@ -49,13 +49,12 @@ from core.emails import (
 from core.diagnostico import RelatorioDiagnosticoAmbiente
 from core.validator import listar_arquivos_validos
 from gui.file_actions import abrir_no_sistema, localizar_primeiro_arquivo, salvar_copia_como
-from gui.theme import (
+from gui.widgets.controls import (
     ComboBoxSemScroll,
     ControladorBotaoSalvar,
-    TabelaResponsiva,
-    ajustar_colunas_tabela,
     aplicar_estado_validacao_campo,
 )
+from gui.widgets.tables import TabelaResponsiva, ajustar_colunas_tabela
 from gui.widgets.diagnostico_dialog import BannerDiagnosticoWidget
 from gui.widgets.email_input import CampoEmailLineEdit
 from gui.workers import BaseTaskWorker

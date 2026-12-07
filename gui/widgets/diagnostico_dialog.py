@@ -32,8 +32,8 @@ from gui.theme import (
     COR_SUCESSO,
     COR_TEXTO,
     COR_TEXTO_SUAVE,
-    repolish_widget,
 )
+from gui.widgets.controls import repolish_widget
 from gui.workers import BaseTaskWorker
 
 _LABELS_NIVEL = {
