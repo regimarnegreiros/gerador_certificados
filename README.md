@@ -25,31 +25,40 @@ Aplicativo desktop em Python/PySide6 para gerenciamento de capacitações da **A
 ```text
 gerador_certificados/
 │
-├── app.py                      # Ponto de entrada da aplicação GUI (QT_OPENGL=software)
-├── core/                       # Regras de negócio desacopladas de UI
-│   ├── app_paths.py            # Gerenciamento do diretório curto C:\ANM_Certificados\
-│   ├── caminhos.py             # Tratamento de caminhos longos Windows (MAX_PATH / \\?\)
-│   ├── certificados.py         # Preenchimento de PPTX, conversão e junção de PDFs
-│   ├── config.py               # Modelos dataclass, validações e curso.json versionado
-│   ├── cursos_repo.py          # CRUD de cursos, autopreenchimento e justificativas
-│   ├── emails.py               # Automação COM com o Microsoft Outlook
-│   ├── eventos.py              # Contratos de log, progresso e cancelamento cooperativo
-│   ├── presenca.py             # Parser Teams (1. Resumo / 2 / 3), recorte e Excel
-│   └── validator.py            # Auditoria de arquivos e prevenção de caminhos profundos
+├── app.py                        # Ponto de entrada da aplicação GUI (QT_OPENGL=software)
+├── core/                         # Regras de negócio desacopladas de UI
+│   ├── app_paths.py              # Gerenciamento do diretório curto C:\ANM_Certificados\
+│   ├── caminhos.py               # Tratamento de caminhos longos Windows (MAX_PATH / \\?\)
+│   ├── certificados.py           # Preenchimento de PPTX, conversão e junção de PDFs
+│   ├── config/                   # Modelos dataclass, parsers, validações e curso.json versionado
+│   ├── cursos_repo/              # CRUD de cursos, encontros, participantes e justificativas
+│   ├── diagnostico/              # Diagnóstico preventivo Office (PowerPoint, Outlook Clássico e recursos)
+│   ├── emails.py                 # Automação COM com o Microsoft Outlook
+│   ├── eventos.py                # Contratos de log, progresso e cancelamento cooperativo
+│   ├── presenca/                 # Parser Teams (1. Resumo / 2 / 3), recorte, indicadores e Excel
+│   └── validator.py              # Auditoria de arquivos e prevenção de caminhos profundos
 │
-├── gui/                        # Interface gráfica em PySide6-Essentials (QSS institucional ANM)
-│   ├── file_actions.py         # Abertura no sistema e "Salvar cópia em..."
-│   ├── main_window.py          # Janela principal, sidebar fixa, workers e log recolhível
-│   ├── theme.py                # Paleta institucional ANM/Gov.br e QSS plano
-│   ├── workers.py              # QThread com CoInitialize/CoUninitialize seguro
-│   ├── tabs/                   # 5 abas do fluxo de capacitação
-│   └── widgets/                # DropZoneWidget (drag-and-drop) e LogPanelWidget
+├── gui/                          # Interface gráfica em PySide6-Essentials (QSS institucional ANM)
+│   ├── assets/                   # Folha de estilo anm.qss e ícones institucionais
+│   ├── controllers/              # Controladores desacoplados (diagnóstico do ambiente)
+│   ├── file_actions.py           # Abertura no sistema e "Salvar cópia em..."
+│   ├── main_window.py            # Janela principal, workers e log recolhível
+│   ├── theme.py                  # Paleta institucional ANM/Gov.br e carregamento de anm.qss
+│   ├── workers.py                # QThread com CoInitialize/CoUninitialize seguro
+│   ├── tabs/                     # 5 abas e painéis especializados (matriz, certificados e e-mails)
+│   └── widgets/                  # DropZone, sidebar, tabelas, controles, inputs guiados e diálogos
 │
-├── tests/                      # Suíte de testes automatizados (core + GUI)
-├── gerador_certificados.spec   # Configuração PyInstaller enxuta (--onedir --noupx)
-├── build_executavel.py         # Script de automação do build distribuível
-├── version_info.txt            # Metadados de versão Windows ANM
-└── requirements.txt            # Dependências Python
+├── tests/                        # Suíte de testes automatizados (101 testes)
+│   ├── _fixtures.py              # Fixtures compartilhadas (TempDirTestCase, helpers Qt preguiçosos)
+│   ├── core_tests/               # 8 módulos de testes unitários e de integração do core/
+│   ├── gui_tests/                # 5 módulos de testes headless da interface PySide6
+│   ├── test_e2e_pipeline.py      # Fluxo ponta a ponta da geração de relatórios
+│   └── test_formulas_completas.py# Validação das fórmulas dinâmicas e estilos Excel
+│
+├── gerador_certificados.spec     # Configuração PyInstaller enxuta (--onedir --noupx)
+├── build_executavel.py           # Script de automação do build distribuível
+├── version_info.txt              # Metadados de versão Windows ANM
+└── requirements.txt              # Dependências Python
 ```
 
 ---
