@@ -5,19 +5,14 @@ e a área central com o fluxo em 5 abas.
 """
 
 from pathlib import Path
-import threading
 from typing import Any, Dict, List, Optional, Union
 
-from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, Signal
-import shiboken6
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
-    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
@@ -42,27 +37,21 @@ from core.cursos_repo import (
     verificar_desatualizacao_certificados,
     verificar_desatualizacao_relatorio,
 )
-from gui.tabs.tab_arquivos import TabArquivosWidget
-from gui.tabs.tab_certificados import TabCertificadosWidget
-from gui.tabs.tab_config import TabConfigWidget
-from gui.tabs.tab_emails import TabEmailsWidget
-from gui.tabs.tab_relatorio import TabRelatorioWidget
-from gui.widgets.drop_zone import DropZoneWidget
-from gui.widgets.log_panel import LogPanelWidget
-from gui.workers import BaseTaskWorker
 from core.diagnostico import (
     RelatorioDiagnosticoAmbiente,
     verificar_ambiente_completo,
     verificar_recursos_sistema,
 )
+from gui.controllers.diagnostico_controller import DiagnosticoController
+from gui.tabs.tab_arquivos import TabArquivosWidget
+from gui.tabs.tab_certificados import TabCertificadosWidget
+from gui.tabs.tab_config import TabConfigWidget
+from gui.tabs.tab_emails import TabEmailsWidget
+from gui.tabs.tab_relatorio import TabRelatorioWidget
 from gui.widgets.controls import repolish_widget
-from gui.widgets.diagnostico_dialog import DialogDiagnosticoAmbiente
-
-
-class _DiagnosticoComBridge(QObject):
-    """Ponte thread-safe para entregar o resultado da checagem COM silenciosa à thread da GUI."""
-
-    concluido = Signal(object)
+from gui.widgets.log_panel import LogPanelWidget
+from gui.widgets.sidebar_cursos import DialogNovoCurso, SidebarCursosWidget
+from gui.workers import BaseTaskWorker
 
 
 class MainWindow(QMainWindow):
@@ -82,26 +71,29 @@ class MainWindow(QMainWindow):
         self._cursos_cache: List[Dict[str, Any]] = []
         self._worker_ativo: Optional[BaseTaskWorker] = None
         self._aba_anterior_idx: int = 0
-        self._auto_verificar_com = bool(auto_verificar_com)
-        self._diag_stop_event = threading.Event()
+        self.relatorio_ambiente: Optional[RelatorioDiagnosticoAmbiente] = None
 
         self.setWindowTitle("Gerador de Certificados — ANM (DIVCAM / SGP)")
         self.resize(1220, 780)
         self.setMinimumSize(1040, 680)
 
-        self.relatorio_ambiente: Optional[RelatorioDiagnosticoAmbiente] = None
-        self._worker_diagnostico: Optional[BaseTaskWorker] = None
-        self._diag_bridge = _DiagnosticoComBridge(self)
-        self._diag_bridge.concluido.connect(self._ao_diagnostico_silencioso_concluido)
-
         self._construir_ui()
+
+        self._diag_controller = DiagnosticoController(
+            parent_window=self,
+            btn_status_ambiente=self.btn_status_ambiente,
+            raiz_dados_getter=lambda: self.raiz_dados,
+            pasta_curso_getter=lambda: self.curso_atual_pasta,
+            on_relatorio_aplicado=self._notificar_abas_diagnostico,
+            on_log=self.log_panel.registrar_log,
+            verificar_completo_fn=lambda **kw: verificar_ambiente_completo(**kw),
+            verificar_recursos_fn=lambda **kw: verificar_recursos_sistema(**kw),
+            auto_verificar_com=auto_verificar_com,
+        )
+
         self._atualizar_recursos_globais()
         self._carregar_lista_cursos(selecionar_ultimo=True)
-
-        self._timer_diagnostico = QTimer(self)
-        self._timer_diagnostico.setSingleShot(True)
-        self._timer_diagnostico.timeout.connect(self._iniciar_diagnostico_inicial)
-        self._timer_diagnostico.start(250)
+        self._diag_controller.agendar_diagnostico_inicial(250)
 
     # ------------------------------------------------------------------
     # CONSTRUÇÃO DA INTERFACE
@@ -156,75 +148,22 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.btn_status_ambiente, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
 
-    def _criar_sidebar(self) -> QFrame:
-        sidebar = QFrame()
-        sidebar.setObjectName("SidebarPanel")
-        sidebar.setFixedWidth(300)
+    def _criar_sidebar(self) -> SidebarCursosWidget:
+        sidebar = SidebarCursosWidget()
+        sidebar.servidores_selecionados.connect(self._ao_definir_servidores_global)
+        sidebar.modelo_selecionado.connect(self._ao_definir_modelo_global)
+        sidebar.novo_curso_solicitado.connect(self.acao_novo_curso)
+        sidebar.excluir_curso_solicitado.connect(self.acao_excluir_curso)
+        sidebar.busca_alterada.connect(self._filtrar_lista_cursos)
+        sidebar.curso_selecionado.connect(self._ao_selecionar_item_curso)
 
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(10)
-
-        # 1. Recursos Globais
-        lbl_globais = QLabel("RECURSOS GLOBAIS (ANM)")
-        lbl_globais.setObjectName("SidebarSectionTitle")
-        layout.addWidget(lbl_globais)
-
-        self.drop_servidores = DropZoneWidget(
-            titulo="Lista de Servidores (.xlsx)",
-            extensoes=(".xlsx", ".xls"),
-            dica="Arraste ou clique para cadastrar",
-            multiplos=False,
-            compacto=True,
-        )
-        self.drop_servidores.arquivos_selecionados.connect(self._ao_definir_servidores_global)
-        layout.addWidget(self.drop_servidores)
-
-        self.drop_modelo = DropZoneWidget(
-            titulo="Modelo de Certificado (.pptx)",
-            extensoes=(".pptx", ".pptm"),
-            dica="Arraste ou clique para cadastrar",
-            multiplos=False,
-            compacto=True,
-        )
-        self.drop_modelo.arquivos_selecionados.connect(self._ao_definir_modelo_global)
-        layout.addWidget(self.drop_modelo)
-
-        separador = QFrame()
-        separador.setFrameShape(QFrame.Shape.HLine)
-        separador.setStyleSheet("color: #D6DEE8;")
-        layout.addWidget(separador)
-
-        # 2. Meus Cursos
-        topo_cursos = QHBoxLayout()
-        lbl_cursos = QLabel("MEUS CURSOS")
-        lbl_cursos.setObjectName("SidebarSectionTitle")
-        self.btn_novo_curso = QPushButton("+ Novo Curso")
-        self.btn_novo_curso.setObjectName("PrimaryButton")
-        self.btn_novo_curso.clicked.connect(self.acao_novo_curso)
-        topo_cursos.addWidget(lbl_cursos, 1)
-        topo_cursos.addWidget(self.btn_novo_curso)
-        layout.addLayout(topo_cursos)
-
-        self.txt_busca_curso = QLineEdit()
-        self.txt_busca_curso.setPlaceholderText("Filtrar cursos pelo nome...")
-        self.txt_busca_curso.textChanged.connect(self._filtrar_lista_cursos)
-        layout.addWidget(self.txt_busca_curso)
-
-        self.lista_cursos = QListWidget()
-        self.lista_cursos.setObjectName("CourseList")
-        self.lista_cursos.setWordWrap(True)
-        self.lista_cursos.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.lista_cursos.setSpacing(2)
-        self.lista_cursos.currentItemChanged.connect(self._ao_selecionar_item_curso)
-        layout.addWidget(self.lista_cursos, 1)
-
-        self.btn_excluir_curso = QPushButton("Excluir curso selecionado")
-        self.btn_excluir_curso.setObjectName("DangerButton")
-        self.btn_excluir_curso.setEnabled(False)
-        self.btn_excluir_curso.clicked.connect(self.acao_excluir_curso)
-        layout.addWidget(self.btn_excluir_curso)
-
+        # Preserva atributos diretos na MainWindow para contratos de testes e smoke test
+        self.drop_servidores = sidebar.drop_servidores
+        self.drop_modelo = sidebar.drop_modelo
+        self.btn_novo_curso = sidebar.btn_novo_curso
+        self.txt_busca_curso = sidebar.txt_busca_curso
+        self.lista_cursos = sidebar.lista_cursos
+        self.btn_excluir_curso = sidebar.btn_excluir_curso
         return sidebar
 
     def _criar_area_conteudo(self) -> QWidget:
@@ -245,7 +184,6 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self.stack_conteudo, 1)
         layout.addWidget(self.log_panel)
-
         return container
 
     def _criar_pagina_vazia(self) -> QWidget:
@@ -288,7 +226,6 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        # Cabeçalho do curso selecionado
         cab_card = QFrame()
         cab_card.setProperty("class", "Card")
         cab_layout = QHBoxLayout(cab_card)
@@ -309,10 +246,8 @@ class MainWindow(QMainWindow):
 
         cab_layout.addLayout(info_box, 1)
         cab_layout.addWidget(self.lbl_curso_status_badge, 0, Qt.AlignmentFlag.AlignVCenter)
-
         layout.addWidget(cab_card)
 
-        # Abas principais (5 etapas)
         self.tabs = QTabWidget()
         self.tab_arquivos = TabArquivosWidget()
         self.tab_arquivos.curso_atualizado.connect(self._ao_curso_modificado_na_aba)
@@ -360,63 +295,35 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _atualizar_recursos_globais(self) -> None:
         status = obter_status_recursos_globais(raiz=self.raiz_dados)
-        if status["servidores_disponivel"]:
-            self.drop_servidores.definir_carregado(f"Ativo: {status['servidores_nome']}")
-        else:
-            self.drop_servidores.definir_pendente("Pendente: arraste servidores (.xlsx)")
+        self.sidebar.atualizar_recursos_globais(status)
 
-        if status["modelo_disponivel"]:
-            self.drop_modelo.definir_carregado(f"Ativo: {status['modelo_nome']}")
-        else:
-            self.drop_modelo.definir_pendente("Pendente: arraste modelo (.pptx/.pptm)")
+    def _aplicar_recurso_global(self, caminhos: List[str], aplicar_fn, label_log: str, titulo_erro: str) -> None:
+        if not caminhos:
+            return
+        try:
+            aplicar_fn(caminhos[0], raiz=self.raiz_dados)
+            self._atualizar_recursos_globais()
+            if self.curso_atual_pasta is not None:
+                self.tab_relatorio.atualizar_visao_relatorio()
+                self.tab_certificados.atualizar_dados()
+                self._atualizar_cabecalho_curso()
+            self.log_panel.registrar_log("sucesso", f"{label_log}: {Path(caminhos[0]).name}")
+        except Exception as exc:
+            QMessageBox.warning(self, titulo_erro, str(exc))
 
     def _ao_definir_servidores_global(self, caminhos: List[str]) -> None:
-        if not caminhos:
-            return
-        try:
-            definir_servidores_global(caminhos[0], raiz=self.raiz_dados)
-            self._atualizar_recursos_globais()
-            if self.curso_atual_pasta is not None:
-                self.tab_relatorio.atualizar_visao_relatorio()
-                self.tab_certificados.atualizar_dados()
-                self._atualizar_cabecalho_curso()
-            self.log_panel.registrar_log("sucesso", f"Lista global de servidores atualizada: {Path(caminhos[0]).name}")
-        except Exception as exc:
-            QMessageBox.warning(self, "Erro ao importar servidores", str(exc))
+        self._aplicar_recurso_global(
+            caminhos, definir_servidores_global, "Lista global de servidores atualizada", "Erro ao importar servidores"
+        )
 
     def _ao_definir_modelo_global(self, caminhos: List[str]) -> None:
-        if not caminhos:
-            return
-        try:
-            definir_modelo_global(caminhos[0], raiz=self.raiz_dados)
-            self._atualizar_recursos_globais()
-            if self.curso_atual_pasta is not None:
-                self.tab_relatorio.atualizar_visao_relatorio()
-                self.tab_certificados.atualizar_dados()
-                self._atualizar_cabecalho_curso()
-            self.log_panel.registrar_log("sucesso", f"Modelo global de certificado atualizado: {Path(caminhos[0]).name}")
-        except Exception as exc:
-            QMessageBox.warning(self, "Erro ao importar modelo", str(exc))
+        self._aplicar_recurso_global(
+            caminhos, definir_modelo_global, "Modelo global de certificado atualizado", "Erro ao importar modelo"
+        )
 
     # ------------------------------------------------------------------
-    # GESTÃO DE CURSOS NA SIDEBAR
+    # GESTÃO DE CURSOS E NAVEGAÇÃO ENTRE ABAS
     # ------------------------------------------------------------------
-    def _formatar_texto_item_curso(self, c: Dict[str, Any]) -> str:
-        badges = []
-        if c.get("qtd_certificados", 0) > 0:
-            badges.append("Certificados OK")
-        elif c.get("tem_relatorio"):
-            badges.append("Relatório OK")
-        elif c.get("qtd_presencas", 0) > 0:
-            badges.append(f"{c['qtd_presencas']} lista(s)")
-        else:
-            badges.append("Novo")
-
-        periodo = ""
-        if c.get("data_inicio"):
-            periodo = f" • {c['data_inicio']}"
-        return f"{c['nome_do_curso']}\n[{badges[0]}]{periodo}"
-
     def _carregar_lista_cursos(self, selecionar_ultimo: bool = False, id_preferido: Optional[str] = None) -> None:
         self._cursos_cache = listar_cursos(raiz=self.raiz_dados)
         alvo_id = id_preferido
@@ -426,33 +333,12 @@ class MainWindow(QMainWindow):
 
         self._filtrar_lista_cursos(self.txt_busca_curso.text(), id_selecionar=alvo_id)
 
-    def _popular_lista_cursos_widget(self, texto: str = "", id_selecionar: Optional[str] = None) -> Optional[QListWidgetItem]:
-        termo = (texto or "").strip().lower()
-        alvo = id_selecionar or self.curso_atual_id
-
-        self.lista_cursos.blockSignals(True)
-        self.lista_cursos.clear()
-
-        item_para_selecionar: Optional[QListWidgetItem] = None
-        fm = self.lista_cursos.fontMetrics()
-        larg_util = max(180, (self.lista_cursos.viewport().width() or 256) - 24)
-        for c in self._cursos_cache:
-            if termo and termo not in c["nome_do_curso"].lower():
-                continue
-            texto_item = self._formatar_texto_item_curso(c)
-            item = QListWidgetItem(texto_item)
-            rect_txt = fm.boundingRect(QRect(0, 0, larg_util, 0), Qt.TextFlag.TextWordWrap, texto_item)
-            item.setSizeHint(QSize(larg_util, max(50, rect_txt.height() + 18)))
-            item.setData(Qt.ItemDataRole.UserRole, c["id_curso"])
-            self.lista_cursos.addItem(item)
-            if alvo and c["id_curso"] == alvo:
-                item_para_selecionar = item
-
-        self.lista_cursos.blockSignals(False)
-        return item_para_selecionar
-
     def _filtrar_lista_cursos(self, texto: str = "", id_selecionar: Optional[str] = None) -> None:
-        item_para_selecionar = self._popular_lista_cursos_widget(texto=texto, id_selecionar=id_selecionar)
+        item_para_selecionar = self.sidebar.popular_lista(
+            self._cursos_cache,
+            texto=texto,
+            id_alvo=id_selecionar or self.curso_atual_id,
+        )
 
         if item_para_selecionar is not None:
             self.lista_cursos.setCurrentItem(item_para_selecionar)
@@ -468,8 +354,7 @@ class MainWindow(QMainWindow):
         if atual is None:
             self._limpar_selecao_curso()
             return
-        id_curso = atual.data(Qt.ItemDataRole.UserRole)
-        self._carregar_curso_na_tela(id_curso)
+        self._carregar_curso_na_tela(atual.data(Qt.ItemDataRole.UserRole))
 
     def _limpar_selecao_curso(self) -> None:
         self.curso_atual_id = None
@@ -505,6 +390,7 @@ class MainWindow(QMainWindow):
                     return
         elif anterior == 4 and novo_idx != 4:
             self._salvar_tab_emails_se_pendente(exibir_alerta_erro=False)
+
         self._aba_anterior_idx = novo_idx
         if self.curso_atual_pasta is not None:
             if novo_idx == 2:
@@ -539,11 +425,8 @@ class MainWindow(QMainWindow):
             salvar_app_config(app_cfg_path, app_cfg)
 
         self._atualizar_cabecalho_curso()
-        self.tab_arquivos.carregar_curso(pasta, cfg)
-        self.tab_config.carregar_curso(pasta, cfg)
-        self.tab_relatorio.carregar_curso(pasta, cfg)
-        self.tab_certificados.carregar_curso(pasta, cfg)
-        self.tab_emails.carregar_curso(pasta, cfg)
+        for aba in (self.tab_arquivos, self.tab_config, self.tab_relatorio, self.tab_certificados, self.tab_emails):
+            aba.carregar_curso(pasta, cfg)
         self._aba_anterior_idx = self.tabs.currentIndex()
         self.stack_conteudo.setCurrentWidget(self.pagina_curso)
 
@@ -561,18 +444,12 @@ class MainWindow(QMainWindow):
                 preservado = True
         if preservado:
             salvar_curso(self.curso_atual_pasta, cfg_atualizado)
+
         self.curso_atual_cfg = cfg_atualizado
         self._atualizar_cabecalho_curso()
-        if sender is not self.tab_arquivos:
-            self.tab_arquivos.carregar_curso(self.curso_atual_pasta, cfg_atualizado)
-        if sender is not self.tab_config:
-            self.tab_config.carregar_curso(self.curso_atual_pasta, cfg_atualizado)
-        if sender is not self.tab_relatorio:
-            self.tab_relatorio.carregar_curso(self.curso_atual_pasta, cfg_atualizado)
-        if sender is not self.tab_certificados:
-            self.tab_certificados.carregar_curso(self.curso_atual_pasta, cfg_atualizado)
-        if sender is not self.tab_emails:
-            self.tab_emails.carregar_curso(self.curso_atual_pasta, cfg_atualizado)
+        for aba in (self.tab_arquivos, self.tab_config, self.tab_relatorio, self.tab_certificados, self.tab_emails):
+            if sender is not aba:
+                aba.carregar_curso(self.curso_atual_pasta, cfg_atualizado)
         self._atualizar_sidebar_sem_recarregar_abas()
 
     def _ao_relatorio_atualizado(self) -> None:
@@ -589,88 +466,20 @@ class MainWindow(QMainWindow):
         self._atualizar_cabecalho_curso()
 
     # ------------------------------------------------------------------
-    # DIAGNÓSTICO DO AMBIENTE (POWERPOINT, OUTLOOK CLÁSSICO, RECURSOS)
+    # FACHADA DE DIAGNÓSTICO DO AMBIENTE
     # ------------------------------------------------------------------
-    def _aplicar_relatorio_ambiente(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
-        """Sincroniza o indicador do Header e os banners das abas com o último diagnóstico."""
-        if hasattr(self, "_timer_diagnostico") and self._timer_diagnostico.isActive():
-            self._timer_diagnostico.stop()
+    def _notificar_abas_diagnostico(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
         self.relatorio_ambiente = relatorio
-        nivel = relatorio.nivel_geral
-
-        if relatorio.qtd_erros > 0:
-            texto_btn = f"Ambiente: {relatorio.qtd_erros} bloqueio(s)"
-        elif relatorio.qtd_avisos > 0:
-            texto_btn = f"Ambiente: {relatorio.qtd_avisos} alerta(s)"
-        else:
-            texto_btn = "Ambiente: OK"
-
-        self.btn_status_ambiente.setText(texto_btn)
-        self.btn_status_ambiente.setProperty("nivel", nivel)
-        repolish_widget(self.btn_status_ambiente)
-
-        linhas_tip = [f"• {it.nome} [{it.nivel}]: {it.resumo}" for it in relatorio.itens]
-        linhas_tip.append("Clique para abrir o Diagnóstico do Ambiente.")
-        self.btn_status_ambiente.setToolTip("\n".join(linhas_tip))
-
         if hasattr(self, "tab_certificados") and hasattr(self.tab_certificados, "atualizar_diagnostico"):
             self.tab_certificados.atualizar_diagnostico(relatorio)
         if hasattr(self, "tab_emails") and hasattr(self.tab_emails, "atualizar_diagnostico"):
             self.tab_emails.atualizar_diagnostico(relatorio)
 
-    def _iniciar_diagnostico_inicial(self) -> None:
-        """Executa checagem leve na abertura e, se habilitado, valida COM em thread silenciosa."""
-        self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
-        if self._auto_verificar_com:
-            self._iniciar_diagnostico_com_silencioso()
-
-    def _iniciar_diagnostico_com_silencioso(self) -> None:
-        """Valida PowerPoint e Outlook/conta em segundo plano sem travar abertura ou saída."""
-        raiz = self.raiz_dados
-        pasta = self.curso_atual_pasta
-        stop_ev = self._diag_stop_event
-        bridge = self._diag_bridge
-
-        def _tarefa_bg() -> None:
-            pythoncom_mod = None
-            com_init = False
-            try:
-                import pythoncom
-
-                pythoncom_mod = pythoncom
-                pythoncom_mod.CoInitialize()
-                com_init = True
-            except Exception:
-                pass
-
-            try:
-                if stop_ev.is_set():
-                    return
-                rel = verificar_ambiente_completo(
-                    raiz_dados=raiz,
-                    pasta_curso=pasta,
-                    testar_com=True,
-                )
-                if not stop_ev.is_set() and shiboken6.isValid(bridge):
-                    bridge.concluido.emit(rel)
-            except Exception:
-                pass
-            finally:
-                if com_init and pythoncom_mod is not None:
-                    try:
-                        pythoncom_mod.CoUninitialize()
-                    except Exception:
-                        pass
-
-        threading.Thread(target=_tarefa_bg, daemon=True, name="diag-ambiente-com").start()
-
-    def _ao_diagnostico_silencioso_concluido(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
-        if self._diag_stop_event.is_set() or not shiboken6.isValid(self):
-            return
-        self._aplicar_relatorio_ambiente(relatorio)
+    def _aplicar_relatorio_ambiente(self, relatorio: RelatorioDiagnosticoAmbiente) -> None:
+        """Sincroniza o indicador do Header e os banners das abas com o último diagnóstico."""
+        self._diag_controller.aplicar_relatorio(relatorio)
 
     def _executar_diagnostico_solicitado(self, testar_com: bool = True) -> None:
-        """Executa reverificação leve imediata (arquivos) ou teste completo COM conforme contexto."""
         usar_com = bool(testar_com)
         self.executar_diagnostico_ambiente(testar_com=usar_com, assincrono=usar_com)
 
@@ -680,90 +489,11 @@ class MainWindow(QMainWindow):
         assincrono: bool = False,
     ) -> Optional[RelatorioDiagnosticoAmbiente]:
         """Executa diagnóstico leve ou completo (COM) e atualiza a interface."""
-        if not assincrono:
-            if (
-                not testar_com
-                and self.relatorio_ambiente is not None
-                and self.relatorio_ambiente.modo_completo
-            ):
-                rec_atual = verificar_recursos_sistema(
-                    raiz_dados=self.raiz_dados,
-                    pasta_curso=self.curso_atual_pasta,
-                )
-                itens_atualizados = [
-                    (rec_atual if it.chave == "recursos" else it)
-                    for it in self.relatorio_ambiente.itens
-                ]
-                relatorio = RelatorioDiagnosticoAmbiente(
-                    itens=itens_atualizados,
-                    executado_em=self.relatorio_ambiente.executado_em,
-                    modo_completo=True,
-                )
-            else:
-                relatorio = verificar_ambiente_completo(
-                    raiz_dados=self.raiz_dados,
-                    pasta_curso=self.curso_atual_pasta,
-                    testar_com=testar_com,
-                )
-            self._aplicar_relatorio_ambiente(relatorio)
-            return relatorio
-
-        if self._worker_diagnostico is not None and self._worker_diagnostico.isRunning():
-            return None
-
-        self.btn_status_ambiente.setText("Ambiente: testando Office...")
-        self.btn_status_ambiente.setProperty("nivel", "CARREGANDO")
-        repolish_widget(self.btn_status_ambiente)
-
-        worker = BaseTaskWorker(
-            verificar_ambiente_completo,
-            kwargs={
-                "raiz_dados": self.raiz_dados,
-                "pasta_curso": self.curso_atual_pasta,
-                "testar_com": testar_com,
-            },
-            usar_com=True,
-            suporta_cancelamento=False,
-            suporta_progresso=False,
-            suporta_log=False,
-            suporta_item_status=False,
-            parent=self,
-        )
-        self._worker_diagnostico = worker
-        estado: Dict[str, Any] = {"relatorio": None, "erro": None}
-        worker.concluido.connect(lambda res: estado.__setitem__("relatorio", res))
-        worker.erro_ocorrido.connect(lambda msg: estado.__setitem__("erro", msg))
-
-        def _finalizar_diag() -> None:
-            if worker.isRunning():
-                worker.wait(1000)
-            self._worker_diagnostico = None
-            if estado["relatorio"] is not None:
-                self._aplicar_relatorio_ambiente(estado["relatorio"])
-            else:
-                self.btn_status_ambiente.setText("Ambiente: falha ao verificar")
-                self.btn_status_ambiente.setProperty("nivel", "AVISO")
-                repolish_widget(self.btn_status_ambiente)
-                if estado["erro"]:
-                    self.log_panel.registrar_log("aviso", f"Falha no diagnóstico do ambiente: {estado['erro']}")
-            worker.deleteLater()
-
-        worker.finished.connect(_finalizar_diag)
-        worker.start()
-        return None
+        return self._diag_controller.executar(testar_com=testar_com, assincrono=assincrono)
 
     def abrir_diagnostico_ambiente(self) -> None:
         """Abre a janela modal detalhada com instruções passo a passo e teste COM."""
-        if self.relatorio_ambiente is None:
-            self.executar_diagnostico_ambiente(testar_com=False, assincrono=False)
-        dlg = DialogDiagnosticoAmbiente(
-            self.relatorio_ambiente,
-            raiz_dados_getter=lambda: self.raiz_dados,
-            pasta_curso_getter=lambda: self.curso_atual_pasta,
-            parent=self,
-        )
-        dlg.relatorio_atualizado.connect(self._aplicar_relatorio_ambiente)
-        dlg.exec()
+        self._diag_controller.abrir_dialog()
 
     # ------------------------------------------------------------------
     # EXECUÇÃO ASSÍNCRONA DE TAREFAS (WORKERS QTHREAD)
@@ -797,7 +527,6 @@ class MainWindow(QMainWindow):
         self.log_panel.iniciar_tarefa(titulo_inicio, cancelavel=cancelavel)
 
         estado: Dict[str, Any] = {"resultado": None, "erro": None}
-
         worker.log_emitido.connect(self.log_panel.registrar_log)
         worker.progresso_atualizado.connect(self.log_panel.atualizar_progresso)
         worker.concluido.connect(lambda res: estado.__setitem__("resultado", res))
@@ -832,7 +561,11 @@ class MainWindow(QMainWindow):
 
     def _atualizar_sidebar_sem_recarregar_abas(self) -> None:
         self._cursos_cache = listar_cursos(raiz=self.raiz_dados)
-        item_sel = self._popular_lista_cursos_widget(texto=self.txt_busca_curso.text(), id_selecionar=self.curso_atual_id)
+        item_sel = self.sidebar.popular_lista(
+            self._cursos_cache,
+            texto=self.txt_busca_curso.text(),
+            id_alvo=self.curso_atual_id,
+        )
         if item_sel is not None:
             self.lista_cursos.blockSignals(True)
             self.lista_cursos.setCurrentItem(item_sel)
@@ -856,47 +589,35 @@ class MainWindow(QMainWindow):
         partes_meta.append(f"Encontros: {len(cfg.encontros)}")
         self.lbl_curso_meta.setText("  |  ".join(partes_meta))
 
-        badge_txt = "Novo"
-        nivel = "AVISO"
-        for c in getattr(self, "_cursos_cache", []):
-            if c.get("id_curso") == cfg.id_curso:
-                if c.get("qtd_certificados", 0) > 0:
-                    badge_txt = "Certificados OK"
-                    nivel = "OK"
-                    if self.curso_atual_pasta is not None:
-                        st_cert = verificar_desatualizacao_certificados(
-                            self.curso_atual_pasta,
-                            config=cfg,
-                            raiz=self.raiz_dados,
-                        )
-                        if st_cert["desatualizado"]:
-                            badge_txt = "Certificados desatualizados"
-                            nivel = "AVISO"
-                elif c.get("tem_relatorio"):
-                    badge_txt = "Relatório OK"
-                    nivel = "OK"
-                    if self.curso_atual_pasta is not None:
-                        st_rel = verificar_desatualizacao_relatorio(
-                            self.curso_atual_pasta,
-                            config=cfg,
-                            raiz=self.raiz_dados,
-                        )
-                        if st_rel["desatualizado"]:
-                            badge_txt = "Relatório desatualizado"
-                            nivel = "AVISO"
-                elif c.get("qtd_presencas", 0) > 0:
-                    badge_txt = f"{c['qtd_presencas']} lista(s)"
-                    nivel = "INFO"
-                break
-        else:
-            if len(cfg.encontros) > 0:
-                badge_txt = f"{len(cfg.encontros)} lista(s)"
-                nivel = "INFO"
-
+        badge_txt, nivel = self._resolver_badge_cabecalho_curso(cfg)
         self.lbl_curso_status_badge.setText(badge_txt)
         self.lbl_curso_status_badge.setProperty("nivel", nivel)
         self.lbl_curso_status_badge.setVisible(True)
         repolish_widget(self.lbl_curso_status_badge)
+
+    def _resolver_badge_cabecalho_curso(self, cfg: CursoConfig) -> tuple[str, str]:
+        for c in getattr(self, "_cursos_cache", []):
+            if c.get("id_curso") != cfg.id_curso:
+                continue
+            if c.get("qtd_certificados", 0) > 0:
+                if self.curso_atual_pasta is not None:
+                    st_cert = verificar_desatualizacao_certificados(self.curso_atual_pasta, config=cfg, raiz=self.raiz_dados)
+                    if st_cert["desatualizado"]:
+                        return "Certificados desatualizados", "AVISO"
+                return "Certificados OK", "OK"
+            if c.get("tem_relatorio"):
+                if self.curso_atual_pasta is not None:
+                    st_rel = verificar_desatualizacao_relatorio(self.curso_atual_pasta, config=cfg, raiz=self.raiz_dados)
+                    if st_rel["desatualizado"]:
+                        return "Relatório desatualizado", "AVISO"
+                return "Relatório OK", "OK"
+            if c.get("qtd_presencas", 0) > 0:
+                return f"{c['qtd_presencas']} lista(s)", "INFO"
+            return "Novo", "AVISO"
+
+        if len(cfg.encontros) > 0:
+            return f"{len(cfg.encontros)} lista(s)", "INFO"
+        return "Novo", "AVISO"
 
     def acao_novo_curso(self, nome_predefinido: Optional[str] = None) -> Optional[str]:
         """Cria um novo curso (solicitando o nome por diálogo quando não fornecido)."""
@@ -904,49 +625,10 @@ class MainWindow(QMainWindow):
             nome_predefinido = None
 
         if nome_predefinido is None:
-            dlg = QDialog(self)
-            dlg.setWindowTitle("Novo Curso — ANM")
-            dlg.setMinimumWidth(420)
-            v = QVBoxLayout(dlg)
-            v.setSpacing(10)
-
-            lbl_prompt = QLabel("Digite o nome oficial do curso (como aparecerá no certificado):")
-            lbl_prompt.setWordWrap(True)
-            v.addWidget(lbl_prompt)
-
-            txt_nome = QLineEdit()
-            txt_nome.setPlaceholderText("Ex: Gestão Estratégica e Integridade na ANM")
-            v.addWidget(txt_nome)
-
-            lbl_dica = QLabel("Preencha o nome do curso para habilitar a criação.")
-            lbl_dica.setProperty("class", "MutedText")
-            v.addWidget(lbl_dica)
-
-            box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-            btn_criar = box.button(QDialogButtonBox.StandardButton.Ok)
-            btn_criar.setText("Criar Curso")
-            btn_criar.setObjectName("PrimaryButton")
-            btn_criar.setEnabled(False)
-            box.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
-            box.accepted.connect(dlg.accept)
-            box.rejected.connect(dlg.reject)
-            v.addWidget(box)
-
-            def _ao_digitar_nome(raw: str) -> None:
-                limpo_ini = raw.replace("\r", " ").replace("\n", " ").lstrip()
-                if limpo_ini != raw:
-                    txt_nome.setText(limpo_ini)
-                    return
-                valido = bool(limpo_ini.strip())
-                btn_criar.setEnabled(valido)
-                lbl_dica.setText("" if valido else "Preencha o nome do curso para habilitar a criação.")
-
-            txt_nome.textChanged.connect(_ao_digitar_nome)
-            txt_nome.setFocus()
-
+            dlg = DialogNovoCurso(self)
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return None
-            nome_curso = " ".join(txt_nome.text().split())
+            nome_curso = dlg.obter_nome_curso()
         else:
             nome_curso = " ".join(str(nome_predefinido).split())
 
@@ -997,11 +679,7 @@ class MainWindow(QMainWindow):
             return False
 
     def closeEvent(self, event) -> None:
-        self._diag_stop_event.set()
-        if hasattr(self, "_timer_diagnostico") and self._timer_diagnostico.isActive():
-            self._timer_diagnostico.stop()
-        if self._worker_diagnostico is not None and self._worker_diagnostico.isRunning():
-            self._worker_diagnostico.wait(3000)
+        self._diag_controller.encerrar()
         if self._worker_ativo is not None and self._worker_ativo.isRunning():
             resp = QMessageBox.question(
                 self,
