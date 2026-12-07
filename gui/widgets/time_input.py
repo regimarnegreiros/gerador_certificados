@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import corrigir_horario_automatico, parse_time
-from gui.theme import SemScrollWheelMixin, _resolver_pasta_assets_gui
+from gui.theme import _resolver_pasta_assets_gui
+from gui.widgets.controls import SemScrollWheelMixin
 from gui.widgets.masked_line_edit import CampoMascaradoBase
 
 

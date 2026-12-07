@@ -31,11 +31,11 @@ from PySide6.QtWidgets import (
 import shiboken6
 
 from core.config import email_parece_valido, normalizar_lista_emails
-from gui.theme import (
+from gui.widgets.controls import aplicar_estado_validacao_campo
+from gui.widgets.tables import (
     TabelaAutoExpansivel,
     ajustar_altura_tabela_por_linhas,
     ajustar_colunas_tabela,
-    aplicar_estado_validacao_campo,
     criar_botao_acao_tabela,
 )
 

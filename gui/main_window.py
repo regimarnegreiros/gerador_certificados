@@ -55,7 +55,7 @@ from core.diagnostico import (
     verificar_ambiente_completo,
     verificar_recursos_sistema,
 )
-from gui.theme import repolish_widget
+from gui.widgets.controls import repolish_widget
 from gui.widgets.diagnostico_dialog import DialogDiagnosticoAmbiente
 
 

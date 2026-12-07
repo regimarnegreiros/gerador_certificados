@@ -41,7 +41,7 @@ from core.cursos_repo import (
 )
 from core.presenca import segundos_em_formato_hh_mm_ss
 from core.validator import listar_arquivos_validos
-from gui.theme import (
+from gui.widgets.tables import (
     TabelaAutoExpansivel,
     ajustar_altura_tabela_por_linhas,
     ajustar_colunas_tabela,

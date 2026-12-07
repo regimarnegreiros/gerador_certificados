@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import corrigir_data_automatica, normalizar_data_flexivel, parse_date
-from gui.theme import _resolver_pasta_assets_gui, aplicar_estado_validacao_campo
+from gui.theme import _resolver_pasta_assets_gui
+from gui.widgets.controls import aplicar_estado_validacao_campo
 from gui.widgets.masked_line_edit import CampoMascaradoBase
 
 

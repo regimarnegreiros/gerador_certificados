@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from gui.theme import COR_AVISO, COR_ERRO, COR_SUCESSO, COR_TEXTO, repolish_widget
+from gui.theme import COR_AVISO, COR_ERRO, COR_SUCESSO, COR_TEXTO
+from gui.widgets.controls import repolish_widget
 
 
 _PREFIXOS_NIVEL = {

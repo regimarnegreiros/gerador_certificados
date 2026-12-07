@@ -38,7 +38,7 @@ from core.cursos_repo import (
     salvar_curso,
     sincronizar_encontros_e_autopreencher,
 )
-from gui.theme import (
+from gui.widgets.controls import (
     ControladorBotaoSalvar,
     DoubleSpinBoxSemScroll,
     SpinBoxSemScroll,
