@@ -245,9 +245,19 @@ class TestPresencaExcelJustificativas(TempDirTestCase):
         # Valida alinhamento e formatação de 'Ausente'
         self.assertEqual(ws["B2"].alignment.horizontal, "center")
         self.assertEqual(ws["C2"].alignment.horizontal, "center")
-        self.assertTrue(ws["B3"].font.bold)
-        self.assertTrue(ws["C3"].font.bold)
-        self.assertFalse(ws["B2"].font.bold)
+        for faixa, coluna in (("B2:C3", "C"), ("D2:E3", "E")):
+            regras = ws.conditional_formatting[faixa]
+            self.assertEqual(len(regras), 6)
+            por_formula = {regra.formula[0]: regra.dxf for regra in regras}
+            for valor, texto, par, impar in (
+                ("Presente", "168821", "DCF5E3", "F0FDF4"),
+                ("Ausente", "C62828", "FFD6DC", "FFEBEE"),
+                ("Justificado", "9C6500", "FDE9A4", "FEF3C7"),
+            ):
+                for paridade, fundo in enumerate((par, impar)):
+                    estilo = por_formula[f'AND(TRIM(${coluna}2)="{valor}",MOD(ROW(),2)={paridade})']
+                    self.assertEqual(estilo.font.color.rgb[-6:], texto)
+                    self.assertEqual(estilo.fill.fgColor.rgb[-6:], fundo)
 
         # Valida largura das colunas calculada com base no título mesclado
         self.assertEqual(ws.column_dimensions["B"].width + ws.column_dimensions["C"].width, 26)

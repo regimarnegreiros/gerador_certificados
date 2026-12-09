@@ -3,8 +3,8 @@
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from openpyxl.formatting.rule import CellIsRule
-from openpyxl.styles import Font
+from openpyxl.formatting.rule import CellIsRule, FormulaRule
+from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from core.presenca.excel_helpers import (
@@ -474,13 +474,33 @@ def _mesclar_cabecalhos_presencas(
 
 
 def _estilizar_linhas_presencas(planilha, num_encontros: int, estilos: Dict[str, Any]) -> None:
-    """Aplica zebra, formato hh:mm:ss e destaque de Ausente/Justificado na aba 'Presenças'."""
+    """Aplica zebra, formato hh:mm:ss e destaque condicional por comparecimento na aba 'Presenças'."""
     alinh_esq = alinhamento_esquerda()
     alinh_centro = alinhamento_central()
-    fonte_negrito = Font(name="Calibri", size=11, bold=True, color="000000")
-    fonte_normal = Font(name="Calibri", size=11, bold=False, color="000000")
-    fonte_just_comp = Font(name="Calibri", size=11, italic=True, bold=True, color="9C6500")
-    fonte_just_dur = Font(name="Calibri", size=11, italic=True, color="9C6500")
+    fonte_normal = Font(name="Calibri", size=11, color="000000")
+    ultima_linha = planilha.max_row
+    for idx in range(1, num_encontros + 1):
+        if ultima_linha < 2 or 2 * idx + 1 > planilha.max_column:
+            continue
+        duracao = get_column_letter(2 * idx)
+        status = get_column_letter(2 * idx + 1)
+        faixa = f"{duracao}2:{status}{ultima_linha}"
+        for valor, texto, fundo_par, fundo_impar in (
+            ("Presente", "168821", "DCF5E3", "F0FDF4"),
+            ("Ausente", "C62828", "FFD6DC", "FFEBEE"),
+            ("Justificado", "9C6500", "FDE9A4", "FEF3C7"),
+        ):
+            fonte = Font(color=texto, bold=valor == "Ausente", italic=valor == "Justificado")
+            for paridade, fundo in enumerate((fundo_par, fundo_impar)):
+                planilha.conditional_formatting.add(
+                    faixa,
+                    FormulaRule(
+                        formula=[f'AND(TRIM(${status}2)="{valor}",MOD(ROW(),2)={paridade})'],
+                        font=fonte,
+                        fill=PatternFill(fill_type="solid", fgColor=fundo, bgColor=fundo),
+                        stopIfTrue=True,
+                    ),
+                )
 
     for num_linha in range(2, planilha.max_row + 1):
         cor_linha = estilos["linha_par"] if num_linha % 2 == 0 else estilos["linha_impar"]
@@ -500,16 +520,8 @@ def _estilizar_linhas_presencas(planilha, num_encontros: int, estilos: Dict[str,
                     cel_dur.value = tempo_em_segundos(cel_dur.value) / 86400.0
                 cel_dur.number_format = "hh:mm:ss"
 
-            status_u = str(cel_comp.value).strip().upper()
-            if status_u == "AUSENTE":
-                cel_comp.font = fonte_negrito
-                cel_dur.font = fonte_negrito
-            elif status_u == "JUSTIFICADO":
-                cel_comp.font = fonte_just_comp
-                cel_dur.font = fonte_just_dur
-            else:
-                cel_comp.font = fonte_normal
-                cel_dur.font = fonte_normal
+            cel_comp.font = fonte_normal
+            cel_dur.font = fonte_normal
 
 
 def _ajustar_larguras_presencas(planilha, num_encontros: int) -> None:
