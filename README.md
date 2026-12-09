@@ -16,7 +16,7 @@ Aplicativo desktop em Python/PySide6 para gerenciamento de capacitações da **A
 - **Armazenamento Seguro e Compatível com EDR corporativo (TrendAI Vision One):**
   - Diretório curto gerenciado automaticamente em `C:\ANM_Certificados\` (com fallback automático para `%LOCALAPPDATA%\ANM_Certificados\` se sem permissão em `C:\`).
   - Persistência versionada em JSON (`curso.json` e `app_config.json` com `schema_version = 1`).
-  - Empacotamento `--onedir --windowed --noupx` sem extração de binários em `%TEMP%`.
+  - Empacotamento em modo pasta (`--onedir --windowed --noupx`, recomendado para EDR por não extrair binários em `%TEMP%`) ou arquivo único (`--onefile --windowed --noupx`).
 
 ---
 
@@ -48,15 +48,16 @@ gerador_certificados/
 │   ├── tabs/                     # 5 abas e painéis especializados (matriz, certificados e e-mails)
 │   └── widgets/                  # DropZone, sidebar, tabelas, controles, inputs guiados e diálogos
 │
-├── tests/                        # Suíte de testes automatizados (101 testes)
+├── tests/                        # Suíte de testes automatizados (115 testes)
 │   ├── _fixtures.py              # Fixtures compartilhadas (TempDirTestCase, helpers Qt preguiçosos)
 │   ├── core_tests/               # 8 módulos de testes unitários e de integração do core/
 │   ├── gui_tests/                # 5 módulos de testes headless da interface PySide6
+│   ├── test_build_executavel.py  # Testes unitários dos modos de build (--onedir e --onefile)
 │   ├── test_e2e_pipeline.py      # Fluxo ponta a ponta da geração de relatórios
 │   └── test_formulas_completas.py# Validação das fórmulas dinâmicas e estilos Excel
 │
-├── gerador_certificados.spec     # Configuração PyInstaller enxuta (--onedir --noupx)
-├── build_executavel.py           # Script de automação do build distribuível
+├── gerador_certificados.spec     # Configuração PyInstaller enxuta (--onedir / --onefile --noupx)
+├── build_executavel.py           # Script de automação do build (pasta e arquivo único)
 ├── version_info.txt              # Metadados de versão Windows ANM
 └── requirements.txt              # Dependências Python
 ```
@@ -87,15 +88,23 @@ python -m unittest discover tests
 
 ---
 
-## Empacotamento do Aplicativo (`dist/GeradorCertificadosANM/`)
+## Empacotamento do Aplicativo (`dist/`)
 
-Gera a pasta distribuível com `GeradorCertificadosANM.exe` em modo `--onedir --windowed --noupx` usando `PySide6-Essentials` enxuto:
+O script `build_executavel.py` usa `PySide6-Essentials` enxuto (`--windowed --noupx`) e oferece um comando dedicado para cada formato de distribuição, permitindo que ambos coexistam na pasta `dist/` sem sobrescrever um ao outro:
+
+- **Versão em pasta (`--onedir`, padrão):** gera `dist/GeradorCertificadosANM/GeradorCertificadosANM.exe`. Recomendada para ambientes corporativos com EDR por não extrair binários em `%TEMP%` (também é o modo padrão ao executar `python build_executavel.py` sem flags).
 
 ```bash
-python build_executavel.py
+python build_executavel.py --onedir
 ```
 
-Ao final, a pasta `dist/GeradorCertificadosANM/` conterá o executável pronto para uso ou compactação em `.zip` para distribuição (os artefatos de `build/` e `dist/` permanecem ignorados pelo `.gitignore`).
+- **Versão de arquivo único (`--onefile`):** gera um executável portátil único em `dist/GeradorCertificadosANM.exe`.
+
+```bash
+python build_executavel.py --onefile
+```
+
+Ambos os comandos aceitam `--no-clean` para reutilizar o cache isolado em `build/` (`build/gerador_certificados_onedir` e `build/gerador_certificados_onefile`). Os artefatos de `build/` e `dist/` permanecem ignorados pelo `.gitignore`.
 
 ---
 

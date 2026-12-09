@@ -1,11 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
 Configuração PyInstaller para o Gerador de Certificados ANM (GUI PySide6).
-Modo --onedir --windowed --noupx para abertura imediata e compatibilidade com EDR
-(sem descompactação de binários em %TEMP% e sem compressão UPX).
+Suporta os modos --onedir (padrão, recomendado para EDR) e --onefile
+via variável de ambiente PYINSTALLER_MODE ('onedir' ou 'onefile'),
+sempre com --windowed --noupx.
 """
 
+import os
 from pathlib import Path
+
+modo_build = os.environ.get("PYINSTALLER_MODE", "onedir").strip().lower()
+if modo_build not in {"onedir", "onefile"}:
+    raise ValueError(
+        f"Valor inválido para PYINSTALLER_MODE: {modo_build!r}. Use 'onedir' ou 'onefile'."
+    )
 
 diretorio_raiz = Path(SPECPATH).resolve()
 
@@ -146,32 +154,56 @@ a.datas = [d for d in a.datas if _manter_data(d)]
 
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name="GeradorCertificadosANM",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    version=version_arg,
-    icon=icone_arg,
-)
+if modo_build == "onefile":
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        name="GeradorCertificadosANM",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        runtime_tmpdir=None,
+        console=False,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+        version=version_arg,
+        icon=icone_arg,
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="GeradorCertificadosANM",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        target_arch=None,
+        codesign_identity=None,
+        entitlements_file=None,
+        version=version_arg,
+        icon=icone_arg,
+    )
 
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name="GeradorCertificadosANM",
-)
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        name="GeradorCertificadosANM",
+    )
