@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import zipfile
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -35,7 +36,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Compila o Gerador de Certificados ANM (GUI PySide6) "
-            "em modo pasta (--onedir --noupx) ou arquivo único (--onefile --noupx)."
+            "em modo pasta (--onedir --noupx), arquivo único (--onefile --noupx) "
+            "ou ambos em sequência com .zip da pasta (--all)."
         )
     )
     grupo_modo = parser.add_mutually_exclusive_group()
@@ -52,6 +54,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_const",
         const="onefile",
         help="Compila a versão em arquivo único em dist/GeradorCertificadosANM.exe.",
+    )
+    grupo_modo.add_argument(
+        "--all",
+        dest="modo",
+        action="store_const",
+        const="all",
+        help="Compila --onedir, gera o .zip da pasta e compila --onefile em sequência.",
     )
     parser.set_defaults(modo="onedir")
     parser.add_argument(
@@ -121,21 +130,34 @@ def limpar_artefatos_modo(workpath: Path, saida: Path) -> None:
             saida.unlink()
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Ponto de entrada do script de compilação do executável."""
-    args = parse_args(argv)
+def obter_caminho_zip_onedir(diretorio_raiz: Path = DIRETORIO_RAIZ) -> Path:
+    """Retorna o caminho do .zip gerado a partir da versão em pasta."""
+    return diretorio_raiz / "dist" / f"{NOME_APP}.zip"
 
-    if not SPEC_PATH.exists():
-        print(f"[ERRO] Arquivo spec não encontrado: {SPEC_PATH}")
-        return 1
 
-    caminhos = obter_caminhos_build(args.modo, DIRETORIO_RAIZ)
+def compactar_pasta_onedir(pasta_onedir: Path, zip_destino: Path) -> Path:
+    """Compacta a pasta onedir em .zip mantendo a pasta raiz dentro do arquivo."""
+    if not pasta_onedir.is_dir():
+        raise FileNotFoundError(f"Pasta onedir não encontrada: {pasta_onedir}")
+    if zip_destino.exists():
+        zip_destino.unlink()
+    zip_destino.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_destino, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for arquivo in sorted(pasta_onedir.rglob("*")):
+            if arquivo.is_file():
+                zf.write(arquivo, arcname=str(arquivo.relative_to(pasta_onedir.parent)))
+    return zip_destino
+
+
+def compilar_modo(modo: str, no_clean: bool = False) -> int:
+    """Compila um único modo (onedir ou onefile) e imprime o resumo da saída."""
+    caminhos = obter_caminhos_build(modo, DIRETORIO_RAIZ)
     workpath = caminhos["workpath"]
     distpath = caminhos["distpath"]
     saida = caminhos["saida"]
     exe_destino = caminhos["exe_destino"]
 
-    if not args.no_clean:
+    if not no_clean:
         try:
             limpar_artefatos_modo(workpath, saida)
         except OSError as exc:
@@ -146,17 +168,17 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     print("=" * 64)
-    print(f"COMPILANDO GERADOR DE CERTIFICADOS ANM (--{args.modo} --noupx)...")
+    print(f"COMPILANDO GERADOR DE CERTIFICADOS ANM (--{modo} --noupx)...")
     print("=" * 64)
 
     cmd = montar_comando_pyinstaller(
         spec_path=SPEC_PATH,
         workpath=workpath,
         distpath=distpath,
-        no_clean=args.no_clean,
+        no_clean=no_clean,
     )
     env = os.environ.copy()
-    env["PYINSTALLER_MODE"] = args.modo
+    env["PYINSTALLER_MODE"] = modo
 
     res = subprocess.run(cmd, cwd=str(DIRETORIO_RAIZ), env=env)
     if res.returncode != 0:
@@ -172,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     print("\n" + "=" * 64)
     print("[OK] COMPILAÇÃO CONCLUÍDA COM SUCESSO!")
     print("=" * 64)
-    if args.modo == "onedir":
+    if modo == "onedir":
         tam_pasta_mb = _calcular_tamanho_pasta_mb(saida)
         qtd_arquivos = sum(1 for f in saida.rglob("*") if f.is_file())
         print(f"Pasta distribuível : {saida}")
@@ -188,6 +210,44 @@ def main(argv: list[str] | None = None) -> int:
             "\nPara distribuir aos usuários finais, compartilhe diretamente o "
             "arquivo dist/GeradorCertificadosANM.exe"
         )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Ponto de entrada do script de compilação do executável."""
+    args = parse_args(argv)
+
+    if not SPEC_PATH.exists():
+        print(f"[ERRO] Arquivo spec não encontrado: {SPEC_PATH}")
+        return 1
+
+    if args.modo != "all":
+        return compilar_modo(args.modo, no_clean=args.no_clean)
+
+    codigo = compilar_modo("onedir", no_clean=args.no_clean)
+    if codigo != 0:
+        return codigo
+
+    caminhos_dir = obter_caminhos_build("onedir", DIRETORIO_RAIZ)
+    zip_destino = obter_caminho_zip_onedir(DIRETORIO_RAIZ)
+    try:
+        compactar_pasta_onedir(caminhos_dir["saida"], zip_destino)
+    except OSError as exc:
+        print(f"[ERRO] Não foi possível gerar o .zip da versão em pasta ({exc}).")
+        return 1
+    print(f"[OK] Pasta compactada: {zip_destino} ({zip_destino.stat().st_size / (1024 * 1024):.2f} MB)")
+
+    codigo = compilar_modo("onefile", no_clean=args.no_clean)
+    if codigo != 0:
+        return codigo
+
+    caminhos_file = obter_caminhos_build("onefile", DIRETORIO_RAIZ)
+    print("\n" + "=" * 64)
+    print("[OK] TODAS AS VERSÕES FORAM GERADAS EM dist/!")
+    print("=" * 64)
+    print(f"Versão em pasta            : {caminhos_dir['saida']}")
+    print(f"Versão em pasta compactada : {zip_destino}")
+    print(f"Versão arquivo único       : {caminhos_file['exe_destino']}")
     return 0
 
 

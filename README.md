@@ -48,7 +48,7 @@ gerador_certificados/
 │   ├── tabs/                     # 5 abas e painéis especializados (matriz, certificados e e-mails)
 │   └── widgets/                  # DropZone, sidebar, tabelas, controles, inputs guiados e diálogos
 │
-├── tests/                        # Suíte de testes automatizados (119 testes)
+├── tests/                        # Suíte de testes automatizados (125 testes)
 │   ├── _fixtures.py              # Fixtures compartilhadas (TempDirTestCase, helpers Qt preguiçosos)
 │   ├── core_tests/               # 8 módulos de testes unitários e de integração do core/
 │   ├── gui_tests/                # 5 módulos de testes headless da interface PySide6
@@ -104,7 +104,16 @@ python build_executavel.py --onedir
 python build_executavel.py --onefile
 ```
 
-Ambos os comandos aceitam `--no-clean` para reutilizar o cache isolado em `build/` (`build/gerador_certificados_onedir` e `build/gerador_certificados_onefile`). Os artefatos de `build/` e `dist/` permanecem ignorados pelo `.gitignore`.
+- **Todas as versões de uma vez (`--all`):** compila a versão em pasta, gera o `.zip` dela e compila a versão de arquivo único (interrompe caso uma etapa falhe). Ao final, `dist/` conterá:
+  - `dist/GeradorCertificadosANM/` (versão em pasta);
+  - `dist/GeradorCertificadosANM.zip` (versão em pasta compactada);
+  - `dist/GeradorCertificadosANM.exe` (versão de arquivo único).
+
+```bash
+python build_executavel.py --all
+```
+
+Todos os comandos aceitam `--no-clean` para reutilizar o cache isolado em `build/` (`build/gerador_certificados_onedir` e `build/gerador_certificados_onefile`). Os artefatos de `build/` e `dist/` permanecem ignorados pelo `.gitignore`.
 
 ---
 

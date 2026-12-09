@@ -4,6 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
+import zipfile
 from unittest.mock import MagicMock, patch
 import unittest
 
@@ -40,6 +41,23 @@ class TestParseArgsBuild(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 build_executavel.parse_args(["--onedir", "--onefile"])
 
+    def test_flag_all(self):
+        args = build_executavel.parse_args(["--all"])
+        self.assertEqual(args.modo, "all")
+        self.assertFalse(args.no_clean)
+
+    def test_flag_all_com_no_clean(self):
+        args = build_executavel.parse_args(["--all", "--no-clean"])
+        self.assertEqual(args.modo, "all")
+        self.assertTrue(args.no_clean)
+
+    def test_flag_all_mutuamente_exclusiva_com_onedir_e_onefile(self):
+        for outra in ("--onedir", "--onefile"):
+            with self.subTest(outra=outra):
+                with redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        build_executavel.parse_args(["--all", outra])
+
 
 class TestCaminhosELimpezaBuild(TempDirTestCase):
     """Testa geração de caminhos e limpeza isolada entre modos."""
@@ -60,6 +78,23 @@ class TestCaminhosELimpezaBuild(TempDirTestCase):
         self.assertEqual(caminhos["distpath"], self.temp_dir / "dist")
         self.assertEqual(caminhos["saida"], self.temp_dir / "dist" / "GeradorCertificadosANM.exe")
         self.assertEqual(caminhos["exe_destino"], self.temp_dir / "dist" / "GeradorCertificadosANM.exe")
+
+    def test_compactar_pasta_onedir_gera_zip_com_pasta_raiz(self):
+        pasta = self.temp_dir / "dist" / "GeradorCertificadosANM"
+        (pasta / "_internal").mkdir(parents=True)
+        (pasta / "GeradorCertificadosANM.exe").write_bytes(b"exe")
+        (pasta / "_internal" / "dep.dll").write_bytes(b"dll")
+        zip_dest = build_executavel.obter_caminho_zip_onedir(self.temp_dir)
+
+        res = build_executavel.compactar_pasta_onedir(pasta, zip_dest)
+
+        self.assertEqual(res, zip_dest)
+        self.assertTrue(pasta.is_dir())
+        with zipfile.ZipFile(zip_dest) as zf:
+            nomes = zf.namelist()
+            self.assertIn("GeradorCertificadosANM/GeradorCertificadosANM.exe", nomes)
+            self.assertIn("GeradorCertificadosANM/_internal/dep.dll", nomes)
+            self.assertEqual(zf.getinfo(nomes[0]).compress_type, zipfile.ZIP_DEFLATED)
 
     def test_obter_caminhos_build_modo_invalido_levanta_erro(self):
         with self.assertRaises(ValueError):
@@ -142,6 +177,65 @@ class TestMainBuildExecutavel(TempDirTestCase):
                 self.assertIn("--clean", capturado["cmd"])
                 self.assertEqual(capturado["cmd"][-1], str(spec_fake))
                 self.assertTrue(caminhos["exe_destino"].exists())
+                self.assertFalse((self.temp_dir / "dist" / "GeradorCertificadosANM.zip").exists())
+
+    def test_main_all_compila_onedir_e_onefile_em_sequencia(self):
+        spec_fake = self.temp_dir / "gerador_certificados.spec"
+        spec_fake.write_text("# spec fake\n", encoding="utf-8")
+        chamadas = []
+
+        def fake_run(cmd, cwd=None, env=None):
+            modo = env["PYINSTALLER_MODE"]
+            caminhos = build_executavel.obter_caminhos_build(modo, self.temp_dir)
+            chamadas.append((modo, cmd))
+            caminhos["exe_destino"].parent.mkdir(parents=True, exist_ok=True)
+            caminhos["exe_destino"].write_bytes(b"MZ-fake")
+            return MagicMock(returncode=0)
+
+        with (
+            patch.object(build_executavel, "DIRETORIO_RAIZ", self.temp_dir),
+            patch.object(build_executavel, "SPEC_PATH", spec_fake),
+            patch.object(build_executavel.subprocess, "run", side_effect=fake_run),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = build_executavel.main(["--all"])
+
+        self.assertEqual(rc, 0)
+        self.assertEqual([m for m, _ in chamadas], ["onedir", "onefile"])
+        for modo, cmd in chamadas:
+            caminhos = build_executavel.obter_caminhos_build(modo, self.temp_dir)
+            idx_work = cmd.index("--workpath")
+            self.assertEqual(cmd[idx_work + 1], str(caminhos["workpath"]))
+            self.assertTrue(caminhos["exe_destino"].exists())
+
+        dist = self.temp_dir / "dist"
+        self.assertTrue((dist / "GeradorCertificadosANM").is_dir())
+        self.assertTrue((dist / "GeradorCertificadosANM.exe").is_file())
+        zip_path = dist / "GeradorCertificadosANM.zip"
+        self.assertTrue(zip_path.is_file())
+        with zipfile.ZipFile(zip_path) as zf:
+            self.assertIn("GeradorCertificadosANM/GeradorCertificadosANM.exe", zf.namelist())
+
+    def test_main_all_aborta_se_onedir_falhar(self):
+        spec_fake = self.temp_dir / "gerador_certificados.spec"
+        spec_fake.write_text("# spec fake\n", encoding="utf-8")
+        modos_executados = []
+
+        def fake_run(cmd, cwd=None, env=None):
+            modos_executados.append(env["PYINSTALLER_MODE"])
+            return MagicMock(returncode=3)
+
+        with (
+            patch.object(build_executavel, "DIRETORIO_RAIZ", self.temp_dir),
+            patch.object(build_executavel, "SPEC_PATH", spec_fake),
+            patch.object(build_executavel.subprocess, "run", side_effect=fake_run),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = build_executavel.main(["--all"])
+
+        self.assertEqual(rc, 3)
+        self.assertEqual(modos_executados, ["onedir"])
+        self.assertFalse((self.temp_dir / "dist" / "GeradorCertificadosANM.zip").exists())
 
 
 class TestGeradorCertificadosSpec(unittest.TestCase):
