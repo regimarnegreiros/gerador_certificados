@@ -233,7 +233,7 @@ class _PainelMatrizPresencas(QWidget):
         legenda_h.setSpacing(6)
         for txt_leg, cor_txt, cor_bg, cor_bd in (
             ("● Presente", "#168821", "#F0FDF4", "#BBF7D0"),
-            ("● Justificado", "#1351B4", "#EFF6FF", "#BFDBFE"),
+            ("● Justificado", "#9C6500", "#FEF3C7", "#FDE68A"),
             ("● Ausente", "#C62828", "#FEF2F2", "#FECACA"),
         ):
             chip = QLabel(txt_leg)

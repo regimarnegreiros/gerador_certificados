@@ -461,6 +461,57 @@ class TestTabRelatorio(GuiTestCase):
         self.assertFalse(janela_reaberta.tab_certificados.banner_desatualizado.isHidden())
         janela_reaberta.close()
 
+    def test_legenda_justificado_usa_paleta_amarela_alinhada_as_celulas(self):
+        from PySide6.QtWidgets import QLabel
+        from gui.tabs.tab_relatorio import TabRelatorioWidget, _DialogMatrizExpandida
+
+        tab = TabRelatorioWidget(lambda *_a, **_k: None, self.temp_dir)
+        matriz = {
+            "titulos_encontros": ["Encontro 1 — 10/09/2026"],
+            "participantes": [
+                {
+                    "nome": "SERVIDOR JUSTIFICADO",
+                    "email": "servidor@anm.gov.br",
+                    "encontros": [{"status": "Justificado", "duracao": "04:00:00"}],
+                    "presencas": 1,
+                    "ch_total": "04:00:00",
+                    "pct_ch": 1.0,
+                    "apto_ch": "APTO",
+                }
+            ],
+        }
+        tab._matriz = matriz
+        tab._sincronizar_paineis_matriz(tem_relatorio=True)
+
+        chips_tab = [lbl for lbl in tab.painel_matriz.findChildren(QLabel) if lbl.text() == "● Justificado"]
+        self.assertEqual(len(chips_tab), 1)
+        qss_chip = chips_tab[0].styleSheet().lower()
+        self.assertIn("#9c6500", qss_chip)
+        self.assertIn("#fef3c7", qss_chip)
+        self.assertIn("#fde68a", qss_chip)
+        for cor_azul_antiga in ("#1351b4", "#eff6ff", "#bfdbfe"):
+            self.assertNotIn(cor_azul_antiga, qss_chip)
+
+        celula_just = tab.tabela_matriz.item(0, 2)
+        self.assertEqual(celula_just.foreground().color().name().lower(), "#9c6500")
+        self.assertEqual(celula_just.background().color().name().lower(), "#fef3c7")
+
+        dlg = _DialogMatrizExpandida(
+            matriz=matriz,
+            resumo_texto="Resumo",
+            tem_relatorio=True,
+            estado_inicial=tab.painel_matriz.obter_estado(),
+        )
+        chips_dlg = [lbl for lbl in dlg.painel.findChildren(QLabel) if lbl.text() == "● Justificado"]
+        self.assertEqual(len(chips_dlg), 1)
+        qss_dlg = chips_dlg[0].styleSheet().lower()
+        self.assertIn("#9c6500", qss_dlg)
+        self.assertIn("#fef3c7", qss_dlg)
+        self.assertIn("#fde68a", qss_dlg)
+
+        dlg.close()
+        tab.close()
+
 
 if __name__ == "__main__":
     unittest.main()
