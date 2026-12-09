@@ -15,15 +15,43 @@ from unittest.mock import patch
 import pandas as pd
 from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 
 from gui.main_window import MainWindow
 from gui.widgets.drop_zone import DropZoneWidget
+from gui.widgets.email_dialogs import _DialogSelecionarDasListas
 from gui.widgets.log_panel import LogPanelWidget
 from gui.workers import BaseTaskWorker
 
 
 class TestWidgetsTema(GuiTestCase):
+    def test_dialogo_selecionar_das_listas_redimensiona_tabela_e_controles(self):
+        dialogo = _DialogSelecionarDasListas(
+            [{"nome": "Maria Alves", "email": "maria@anm.gov.br", "do_curso": True}],
+            [],
+        )
+        self.addCleanup(dialogo.close)
+        self.assertTrue(dialogo.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint)
+        self.assertFalse(dialogo.windowFlags() & Qt.WindowType.WindowMinimizeButtonHint)
+        dialogo.show()
+        self.app.processEvents()
+        dialogo.btn_marcar_visiveis.click()
+
+        tabela = dialogo.tabela_pessoas
+        tamanho_inicial = tabela.size()
+        largura_nome_inicial = tabela.columnWidth(1)
+        largura_busca_inicial = dialogo.txt_busca.width()
+
+        dialogo.resize(dialogo.width() + 200, dialogo.height() + 120)
+        self.app.processEvents()
+
+        self.assertGreater(tabela.width(), tamanho_inicial.width())
+        self.assertGreater(tabela.height(), tamanho_inicial.height())
+        self.assertGreater(tabela.columnWidth(1), largura_nome_inicial)
+        self.assertGreater(dialogo.txt_busca.width(), largura_busca_inicial)
+        self.assertTrue(dialogo.btn_confirmar.isVisible())
+        self.assertEqual(dialogo.obter_emails_selecionados(), ["maria@anm.gov.br"])
+
 
     def test_drop_zone_drag_and_drop_e_estados(self):
         dz = DropZoneWidget(
@@ -387,9 +415,6 @@ class TestWidgetsTema(GuiTestCase):
             self.assertIn("marcia@anm.gov.br", emails_disp)
             self.assertIn("joao.pedro@anm.gov.br", emails_disp)
             self.assertIn("carlos.pereira@anm.gov.br", emails_disp)
-
-            from PySide6.QtWidgets import QDialog
-            from gui.widgets.email_input import _DialogSelecionarDasListas
 
             dlg_sel = _DialogSelecionarDasListas(participantes, ign.obter_emails())
             dlg_sel.txt_busca.setText("marcia")

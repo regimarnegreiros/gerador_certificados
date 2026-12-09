@@ -18,13 +18,12 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
 
 from core.config import email_parece_valido
-from gui.widgets.tables import ajustar_colunas_tabela
+from gui.widgets.tables import TabelaResponsiva, ajustar_colunas_tabela
 
 
 def analisar_lote_emails(
@@ -162,6 +161,7 @@ class _DialogSelecionarDasListas(QDialog):
         self._preenchendo = False
 
         self.setWindowTitle("Selecionar Pessoas das Listas — ANM")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint)
         self.resize(700, 470)
 
         layout = QVBoxLayout(self)
@@ -219,7 +219,7 @@ class _DialogSelecionarDasListas(QDialog):
         self.lbl_sem_dados.setWordWrap(True)
         layout.addWidget(self.lbl_sem_dados)
 
-        self.tabela_pessoas = QTableWidget(0, 4)
+        self.tabela_pessoas = TabelaResponsiva(0, 4)
         self.tabela_pessoas.setHorizontalHeaderLabels(["", "Nome", "E-mail", "Origem / Situação"])
         self.tabela_pessoas.setAlternatingRowColors(True)
         self.tabela_pessoas.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -228,6 +228,7 @@ class _DialogSelecionarDasListas(QDialog):
         self.tabela_pessoas.verticalHeader().setVisible(False)
         self.tabela_pessoas.itemChanged.connect(self._ao_alterar_item_tabela)
         self.tabela_pessoas.cellClicked.connect(self._ao_clicar_linha)
+        self.tabela_pessoas.redimensionada.connect(self._ajustar_colunas)
         layout.addWidget(self.tabela_pessoas, 1)
 
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -302,18 +303,20 @@ class _DialogSelecionarDasListas(QDialog):
                 self.tabela_pessoas.setItem(row, 1, item_nome)
                 self.tabela_pessoas.setItem(row, 2, item_email)
                 self.tabela_pessoas.setItem(row, 3, item_origem)
-
-            ajustar_colunas_tabela(
-                self.tabela_pessoas,
-                larguras_minimas={0: 36, 1: 210, 2: 205, 3: 135},
-                larguras_maximas={0: 44},
-                col_expandir=1,
-                altura_linha=30,
-            )
         finally:
             self._preenchendo = False
 
+        self._ajustar_colunas()
         self._atualizar_contador()
+
+    def _ajustar_colunas(self) -> None:
+        ajustar_colunas_tabela(
+            self.tabela_pessoas,
+            larguras_minimas={0: 36, 1: 210, 2: 205, 3: 135},
+            larguras_maximas={0: 44},
+            col_expandir=1,
+            altura_linha=30,
+        )
 
     def _ao_alterar_item_tabela(self, item: QTableWidgetItem) -> None:
         if self._preenchendo or item.column() != 0:
