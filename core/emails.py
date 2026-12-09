@@ -4,8 +4,9 @@ Módulo para envio de e-mails com certificados via Microsoft Outlook.
 
 from datetime import datetime
 from pathlib import Path
+import re
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 import win32com.client as win32
 
@@ -16,8 +17,46 @@ from core.caminhos import (
     garantir_diretorio,
     obter_mensagem_orientacao_caminho_profundo,
 )
-from core.certificados import nome_seguro_arquivo
+from core.certificados import (
+    formatar_carga_horaria,
+    nome_seguro_arquivo,
+    periodo_por_extenso,
+)
+from core.config.models import DEFAULT_ASSUNTO_EMAIL
 from core.eventos import cancelado, emitir_log, emitir_progresso
+
+
+MARCADORES_EMAIL: Tuple[str, ...] = (
+    "{nome_participante}",
+    "{nome_curso}",
+    "{carga_horaria}",
+    "{periodo}",
+)
+
+MARCADORES_EMAIL_META: Tuple[Tuple[str, str, str], ...] = (
+    (
+        "{nome_participante}",
+        "+ Nome do Participante",
+        "Insere {nome_participante} (ex.: Maria da Silva)",
+    ),
+    (
+        "{nome_curso}",
+        "+ Nome do Curso",
+        "Insere {nome_curso} (ex.: Segurança de Barragens)",
+    ),
+    (
+        "{carga_horaria}",
+        "+ Carga Horária",
+        "Insere {carga_horaria} (ex.: 20 horas)",
+    ),
+    (
+        "{periodo}",
+        "+ Período",
+        "Insere {periodo} (ex.: 14 a 18 de setembro de 2026)",
+    ),
+)
+
+_REGEX_MARCADOR = re.compile(r"\{[^{}\r\n]+\}")
 
 
 def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
@@ -67,13 +106,120 @@ def conectar_outlook(on_log: Optional[Callable[[str, str], None]] = None):
     return outlook
 
 
-def criar_corpo_email(nome: str, template_corpo: str, nome_curso: str) -> str:
-    """Preenche marcadores {nome} e {CURSO} no texto do e-mail."""
-    linhas = template_corpo.splitlines()
-    while linhas and linhas[0].strip().startswith("#"):
-        linhas.pop(0)
-    texto = "\n".join(linhas)
-    return texto.replace("{nome}", nome).replace("{CURSO}", nome_curso)
+def encontrar_marcadores_desconhecidos(*textos: str) -> List[str]:
+    """Retorna marcadores entre chaves não reconhecidos, preservando a ordem de aparição."""
+    desconhecidos: List[str] = []
+    vistos = set()
+    validos = set(MARCADORES_EMAIL)
+    for texto in textos:
+        if not texto:
+            continue
+        for token in _REGEX_MARCADOR.findall(str(texto)):
+            if token not in validos and token not in vistos:
+                vistos.add(token)
+                desconhecidos.append(token)
+    return desconhecidos
+
+
+def _formatar_carga_horaria_contexto(valor: Any) -> str:
+    if valor in (None, ""):
+        return ""
+    val_str = str(valor).strip()
+    if not val_str:
+        return ""
+    try:
+        if float(val_str.replace(",", ".")) <= 0:
+            return ""
+    except (ValueError, TypeError):
+        pass
+    return formatar_carga_horaria(valor)
+
+
+def montar_contexto_email(
+    nome: Optional[str] = "",
+    nome_curso: str = "",
+    carga_horaria: Any = "",
+    data_inicio: str = "",
+    data_fim: str = "",
+    config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    """Monta o dicionário de substituição dos marcadores dinâmicos de e-mail."""
+    cfg = config or {}
+    curso_val = str(nome_curso or "").strip() or str(cfg.get("NOME_DO_CURSO", cfg.get("nome_do_curso", "")) or "").strip()
+    carga_val = carga_horaria
+    if carga_val in (None, ""):
+        carga_val = cfg.get("CARGA_HORARIA", cfg.get("carga_horaria", ""))
+    dt_ini = str(data_inicio or "").strip() or str(cfg.get("DATA_INICIO", cfg.get("data_inicio", "")) or "").strip()
+    dt_fim = str(data_fim or "").strip() or str(cfg.get("DATA_FIM", cfg.get("data_fim", "")) or "").strip()
+
+    periodo_fmt = periodo_por_extenso(dt_ini, dt_fim)[1] if (dt_ini or dt_fim) else ""
+    contexto: Dict[str, str] = {
+        "{nome_curso}": curso_val,
+        "{carga_horaria}": _formatar_carga_horaria_contexto(carga_val),
+        "{periodo}": periodo_fmt,
+    }
+    if nome is not None:
+        contexto["{nome_participante}"] = str(nome).strip()
+    return contexto
+
+
+def renderizar_texto_email(
+    template: str,
+    contexto: Dict[str, str],
+    remover_cabecalho_comentado: bool = False,
+) -> str:
+    """Renderiza os marcadores de contexto em um template de assunto ou corpo de e-mail."""
+    texto = str(template or "")
+    if remover_cabecalho_comentado:
+        linhas = texto.splitlines()
+        while linhas and linhas[0].strip().startswith("#"):
+            linhas.pop(0)
+        texto = "\n".join(linhas)
+    if not contexto:
+        return texto
+    return _REGEX_MARCADOR.sub(lambda m: contexto.get(m.group(0), m.group(0)), texto)
+
+
+def renderizar_assunto_email(
+    assunto_template: str,
+    nome: Optional[str] = "",
+    nome_curso: str = "",
+    carga_horaria: Any = "",
+    data_inicio: str = "",
+    data_fim: str = "",
+    config: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Preenche os marcadores dinâmicos no assunto do e-mail."""
+    contexto = montar_contexto_email(
+        nome=nome,
+        nome_curso=nome_curso,
+        carga_horaria=carga_horaria,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        config=config,
+    )
+    return renderizar_texto_email(assunto_template, contexto, remover_cabecalho_comentado=False)
+
+
+def criar_corpo_email(
+    nome: str,
+    template_corpo: str,
+    nome_curso: str = "",
+    carga_horaria: Any = "",
+    data_inicio: str = "",
+    data_fim: str = "",
+    config: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Preenche os marcadores dinâmicos no texto do e-mail."""
+    contexto = montar_contexto_email(
+        nome=nome,
+        nome_curso=nome_curso,
+        carga_horaria=carga_horaria,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        config=config,
+    )
+    return renderizar_texto_email(template_corpo, contexto, remover_cabecalho_comentado=True)
 
 
 def criar_mensagem_outlook(
@@ -83,11 +229,31 @@ def criar_mensagem_outlook(
     caminho_pdf: Path,
     assunto_template: str,
     corpo_template: str,
-    nome_curso: str,
+    nome_curso: str = "",
+    carga_horaria: Any = "",
+    data_inicio: str = "",
+    data_fim: str = "",
+    config: Optional[Dict[str, Any]] = None,
 ):
     """Cria e configura o item de e-mail no Outlook."""
-    assunto = assunto_template.replace("{CURSO}", nome_curso).replace("{nome}", nome)
-    corpo = criar_corpo_email(nome=nome, template_corpo=corpo_template, nome_curso=nome_curso)
+    assunto = renderizar_assunto_email(
+        assunto_template=assunto_template,
+        nome=nome,
+        nome_curso=nome_curso,
+        carga_horaria=carga_horaria,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        config=config,
+    )
+    corpo = criar_corpo_email(
+        nome=nome,
+        template_corpo=corpo_template,
+        nome_curso=nome_curso,
+        carga_horaria=carga_horaria,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        config=config,
+    )
 
     mail = outlook.CreateItem(0)  # 0 = olMailItem
     mail.To = email
@@ -136,7 +302,7 @@ def enviar_email_teste(
     """Gera um único e-mail de teste para validação do usuário."""
     outlook = conectar_outlook(on_log=on_log)
     nome_curso = config.get("NOME_DO_CURSO", "")
-    assunto = config.get("ASSUNTO_EMAIL", f"Certificado - Curso {nome_curso}")
+    assunto = config.get("ASSUNTO_EMAIL", DEFAULT_ASSUNTO_EMAIL)
     corpo = config.get("CORPO_EMAIL", "")
 
     if not email_destinatario or not email_destinatario.strip():
@@ -150,6 +316,10 @@ def enviar_email_teste(
         assunto_template=assunto,
         corpo_template=corpo,
         nome_curso=nome_curso,
+        carga_horaria=config.get("CARGA_HORARIA", ""),
+        data_inicio=config.get("DATA_INICIO", ""),
+        data_fim=config.get("DATA_FIM", ""),
+        config=config,
     )
 
     if abrir_no_outlook:
@@ -178,7 +348,7 @@ def enviar_todos_emails(
     """
     outlook = conectar_outlook(on_log=on_log)
     nome_curso = config.get("NOME_DO_CURSO", "")
-    assunto = config.get("ASSUNTO_EMAIL", f"Certificado - Curso {nome_curso}")
+    assunto = config.get("ASSUNTO_EMAIL", DEFAULT_ASSUNTO_EMAIL)
     corpo = config.get("CORPO_EMAIL", "")
 
     total = len(df_aptos)
@@ -237,6 +407,10 @@ def enviar_todos_emails(
                 assunto_template=assunto,
                 corpo_template=corpo,
                 nome_curso=nome_curso,
+                carga_horaria=config.get("CARGA_HORARIA", ""),
+                data_inicio=config.get("DATA_INICIO", ""),
+                data_fim=config.get("DATA_FIM", ""),
+                config=config,
             )
             msg.Send()
             registro = {

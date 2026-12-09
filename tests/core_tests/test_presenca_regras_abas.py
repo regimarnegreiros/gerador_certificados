@@ -134,10 +134,15 @@ class TestPresencaRegrasAbas(TempDirTestCase):
         # Data de fim vazia (curso de 1 dia)
         self.assertIn("Curso de 1 dia", formatar_valor_configuracao("DATA_FIM", "", config))
 
-        # Assunto do email com substituição de {CURSO}
+        # Assunto do email com renderização centralizada dos marcadores do curso (preservando {nome_participante})
+        cfg_assunto = {**config, "CARGA_HORARIA": 20}
         self.assertEqual(
-            formatar_valor_configuracao("ASSUNTO_EMAIL", "Certificado - Curso {CURSO}", config),
-            "Certificado - Curso Segurança de Barragens"
+            formatar_valor_configuracao(
+                "ASSUNTO_EMAIL",
+                "Certificado - Curso {nome_curso} ({carga_horaria}, {periodo}) - {nome_participante}",
+                cfg_assunto,
+            ),
+            "Certificado - Curso Segurança de Barragens (20 horas, 17 de agosto de 2026) - {nome_participante}",
         )
 
     def test_criar_aba_informacoes_curso_estrutura(self):

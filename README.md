@@ -48,7 +48,7 @@ gerador_certificados/
 │   ├── tabs/                     # 5 abas e painéis especializados (matriz, certificados e e-mails)
 │   └── widgets/                  # DropZone, sidebar, tabelas, controles, inputs guiados e diálogos
 │
-├── tests/                        # Suíte de testes automatizados (116 testes)
+├── tests/                        # Suíte de testes automatizados (119 testes)
 │   ├── _fixtures.py              # Fixtures compartilhadas (TempDirTestCase, helpers Qt preguiçosos)
 │   ├── core_tests/               # 8 módulos de testes unitários e de integração do core/
 │   ├── gui_tests/                # 5 módulos de testes headless da interface PySide6

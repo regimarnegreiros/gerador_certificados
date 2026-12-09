@@ -336,7 +336,7 @@ class TestTabRelatorio(GuiTestCase):
         self.assertTrue(cfg_ok.assinatura_certificados.startswith("v1|"))
 
         # 2. Alterar mensagem de e-mail na Aba 5 NÃO invalida Aba 3 nem Aba 4
-        janela.tab_emails.txt_assunto_email.setText("Novo Assunto - {CURSO}")
+        janela.tab_emails.txt_assunto_email.setText("Novo Assunto - {nome_curso}")
         janela.tab_emails.salvar_mensagem_email()
         self.assertTrue(janela.tab_relatorio.banner_desatualizado.isHidden())
         self.assertTrue(janela.tab_certificados.banner_desatualizado.isHidden())

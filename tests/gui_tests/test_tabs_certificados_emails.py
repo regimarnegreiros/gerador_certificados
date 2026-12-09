@@ -311,8 +311,10 @@ class TestTabsCertificadosEmails(GuiTestCase):
         self.assertTrue(janela.tab_emails.lbl_validacao_email.isVisibleTo(janela.tab_emails))
 
         # Edição direta na Aba 5 persiste automaticamente ao abrir rascunho de teste no Outlook
-        janela.tab_emails.txt_assunto_email.setText("Certificado ANM - {CURSO}")
-        janela.tab_emails.txt_corpo_email.setPlainText("Prezado(a) {nome}, segue seu certificado do {CURSO}.")
+        janela.tab_emails.txt_assunto_email.setText("Certificado ANM - {nome_curso}")
+        janela.tab_emails.txt_corpo_email.setPlainText(
+            "Prezado(a) {nome_participante}, segue seu certificado do {nome_curso}."
+        )
         self.assertTrue(janela.tab_emails.btn_salvar_email.isEnabled())
         self.assertTrue(janela.tab_emails.btn_teste_outlook.isEnabled())
         self.assertTrue(janela.tab_emails.btn_enviar_todos.isEnabled())
@@ -327,14 +329,17 @@ class TestTabsCertificadosEmails(GuiTestCase):
         self.assertEqual(fake_mail.Subject, "Certificado ANM - Curso Mensagem na Aba 5")
         self.assertEqual(fake_mail.Body, "Prezado(a) ALICE SILVA, segue seu certificado do Curso Mensagem na Aba 5.")
         _, cfg_salva = obter_curso(id_curso, raiz=raiz)
-        self.assertEqual(cfg_salva.assunto_email, "Certificado ANM - {CURSO}")
-        self.assertEqual(cfg_salva.corpo_email, "Prezado(a) {nome}, segue seu certificado do {CURSO}.")
+        self.assertEqual(cfg_salva.assunto_email, "Certificado ANM - {nome_curso}")
+        self.assertEqual(
+            cfg_salva.corpo_email,
+            "Prezado(a) {nome_participante}, segue seu certificado do {nome_curso}.",
+        )
 
         # Alteração na Aba 5 também salva automaticamente ao trocar de aba
-        janela.tab_emails.txt_assunto_email.setText("Assunto Atualizado - {CURSO}")
+        janela.tab_emails.txt_assunto_email.setText("Assunto Atualizado - {nome_curso}")
         janela.tabs.setCurrentIndex(0)
         _, cfg_troca = obter_curso(id_curso, raiz=raiz)
-        self.assertEqual(cfg_troca.assunto_email, "Assunto Atualizado - {CURSO}")
+        self.assertEqual(cfg_troca.assunto_email, "Assunto Atualizado - {nome_curso}")
         janela.close()
 
     def test_tab_certificados_expandir_visualizacao_e_busca(self):
@@ -529,7 +534,7 @@ class TestTabsCertificadosEmails(GuiTestCase):
         self.assertEqual(em_tab.btn_salvar_email.objectName(), "SuccessOutlineButton")
         self.assertTrue(em_tab.lbl_feedback_salvar.isHidden())
 
-        em_tab.txt_assunto_email.setText("Certificado Especial - {CURSO}")
+        em_tab.txt_assunto_email.setText("Certificado Especial - {nome_curso}")
         self.assertEqual(em_tab.btn_salvar_email.objectName(), "SuccessSolidButton")
         self.assertEqual(em_tab.lbl_feedback_salvar.property("estado"), "sujo")
         self.assertIn("Alterações não salvas", em_tab.lbl_feedback_salvar.text())
@@ -568,6 +573,133 @@ class TestTabsCertificadosEmails(GuiTestCase):
         self.assertEqual(em_tab.cmb_participante_teste.currentIndex(), 0)
         QTest.keyClick(em_tab.cmb_participante_teste, Qt.Key.Key_Down)
         self.assertEqual(em_tab.cmb_participante_teste.currentIndex(), 1)
+        janela.close()
+
+    def test_aba5_marcadores_amigaveis_foco_aviso_preview_e_restaurar_padrao(self):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPlainTextEdit
+        from core.config import DEFAULT_ASSUNTO_EMAIL, DEFAULT_CORPO_EMAIL
+        from core.cursos_repo import criar_curso, salvar_curso
+
+        raiz = self.temp_dir / "raiz_aba5_ux"
+        pasta_curso, cfg = criar_curso("Ética no Serviço Público", raiz=raiz)
+        cfg.carga_horaria = 1
+        cfg.data_inicio = "14/09/2026"
+        cfg.data_fim = ""
+        salvar_curso(pasta_curso, cfg)
+
+        janela = MainWindow(raiz_dados=raiz)
+        em_tab = janela.tab_emails
+        janela.tabs.setCurrentIndex(4)
+        janela.show()
+        QApplication.processEvents()
+
+        # 1. Chips amigáveis e tooltips
+        esperados = {
+            "{nome_participante}": "+ Nome do Participante",
+            "{nome_curso}": "+ Nome do Curso",
+            "{carga_horaria}": "+ Carga Horária",
+            "{periodo}": "+ Período",
+        }
+        self.assertEqual(set(em_tab._botoes_marcadores.keys()), set(esperados.keys()))
+        for marcador, rotulo in esperados.items():
+            btn = em_tab._botoes_marcadores[marcador]
+            self.assertEqual(btn.text(), rotulo)
+            self.assertIn(marcador, btn.toolTip())
+
+        # 2. Botão Restaurar Padrão inicia desabilitado quando texto é o padrão
+        self.assertTrue(em_tab.esta_no_texto_padrao())
+        self.assertFalse(em_tab.btn_restaurar_padrao.isEnabled())
+
+        # 3. Inserção com fallback no Corpo (sem foco prévio em Assunto/Corpo)
+        em_tab.txt_corpo_email.setPlainText("Olá , bom dia!")
+        cursor_corpo = em_tab.txt_corpo_email.textCursor()
+        cursor_corpo.setPosition(4)
+        em_tab.txt_corpo_email.setTextCursor(cursor_corpo)
+        em_tab._botoes_marcadores["{nome_participante}"].click()
+        self.assertEqual(em_tab.txt_corpo_email.toPlainText(), "Olá {nome_participante}, bom dia!")
+
+        # 4. Inserção na posição do cursor no Assunto após foco em txt_assunto_email
+        em_tab.txt_assunto_email.setText("Certificado - ")
+        em_tab.txt_assunto_email.setCursorPosition(len("Certificado - "))
+        em_tab.txt_assunto_email.setFocus()
+        QApplication.processEvents()
+        em_tab._botoes_marcadores["{nome_curso}"].click()
+        self.assertEqual(em_tab.txt_assunto_email.text(), "Certificado - {nome_curso}")
+
+        # Alterna foco para o Corpo e insere {periodo} e {carga_horaria}
+        em_tab.txt_corpo_email.setFocus()
+        QApplication.processEvents()
+        em_tab._botoes_marcadores["{periodo}"].click()
+        em_tab._botoes_marcadores["{carga_horaria}"].click()
+        self.assertIn("{periodo}", em_tab.txt_corpo_email.toPlainText())
+        self.assertIn("{carga_horaria}", em_tab.txt_corpo_email.toPlainText())
+
+        # 5. Aviso discreto de marcadores desconhecidos e remoção ao corrigir
+        em_tab.txt_assunto_email.setText("Certificado {CURSO}")
+        em_tab.txt_corpo_email.setPlainText("Olá {nome}, curso {nome_cursos} e {nome_participante}.")
+        QApplication.processEvents()
+        self.assertTrue(em_tab.lbl_aviso_marcadores.isVisibleTo(em_tab))
+        aviso_txt = em_tab.lbl_aviso_marcadores.text()
+        self.assertIn("{CURSO}", aviso_txt)
+        self.assertIn("{nome}", aviso_txt)
+        self.assertIn("{nome_cursos}", aviso_txt)
+        # Marcadores inválidos não bloqueiam salvar
+        self.assertTrue(em_tab.btn_salvar_email.isEnabled())
+
+        # Corrigindo para marcadores válidos oculta o aviso
+        em_tab.txt_assunto_email.setText("Certificado - {nome_curso} ({carga_horaria})")
+        em_tab.txt_corpo_email.setPlainText(
+            "Prezado(a) {nome_participante}, curso {nome_curso} em {periodo} ({carga_horaria})."
+        )
+        QApplication.processEvents()
+        self.assertFalse(em_tab.lbl_aviso_marcadores.isVisibleTo(em_tab))
+
+        # 6. Pré-visualização renderiza os 4 marcadores (inclusive curso de 1 dia / 1 hora)
+        em_tab.cmb_participante_teste.addItem(
+            "Maria Clara <maria@anm.gov.br>",
+            {"nome": "Maria Clara", "email": "maria@anm.gov.br"},
+        )
+        em_tab.cmb_participante_teste.setCurrentIndex(0)
+        capturado = {}
+
+        def _fake_exec_preview(dlg_self):
+            labels = [lbl.text() for lbl in dlg_self.findChildren(QLabel)]
+            edits = dlg_self.findChildren(QPlainTextEdit)
+            lbl_valor = dlg_self.findChild(QLabel, "PreviewAssuntoValor")
+            capturado["tem_titulo_assunto"] = "Assunto:" in labels
+            capturado["tem_titulo_mensagem"] = "Mensagem:" in labels
+            capturado["assunto"] = lbl_valor.text() if lbl_valor is not None else ""
+            capturado["corpo"] = edits[0].toPlainText() if edits else ""
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(QDialog, "exec", _fake_exec_preview):
+            for btn in em_tab.card_email.findChildren(type(em_tab.btn_salvar_email)):
+                if btn.text() == "Pré-visualizar E-mail":
+                    btn.click()
+                    break
+
+        self.assertTrue(capturado["tem_titulo_assunto"])
+        self.assertTrue(capturado["tem_titulo_mensagem"])
+        self.assertEqual(capturado["assunto"], "Certificado - Ética no Serviço Público (1 hora)")
+        self.assertEqual(
+            capturado["corpo"],
+            "Prezado(a) Maria Clara, curso Ética no Serviço Público em 14 de setembro de 2026 (1 hora).",
+        )
+
+        # 7. Restaurar Padrão: habilitado quando editado; cancelar mantém texto; confirmar restaura
+        self.assertTrue(em_tab.btn_restaurar_padrao.isEnabled())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            em_tab.btn_restaurar_padrao.click()
+        self.assertEqual(em_tab.txt_assunto_email.text(), "Certificado - {nome_curso} ({carga_horaria})")
+
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            em_tab.btn_restaurar_padrao.click()
+        self.assertEqual(em_tab.txt_assunto_email.text(), DEFAULT_ASSUNTO_EMAIL)
+        self.assertEqual(em_tab.txt_corpo_email.toPlainText(), DEFAULT_CORPO_EMAIL)
+        self.assertTrue(em_tab.esta_no_texto_padrao())
+        self.assertFalse(em_tab.btn_restaurar_padrao.isEnabled())
+
         janela.close()
 
 

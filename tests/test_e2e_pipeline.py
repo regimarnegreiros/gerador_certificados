@@ -44,8 +44,8 @@ class TestE2EPipeline(unittest.TestCase):
         cfg.data_fim = "02/09/2026"
         cfg.data_emissao = "02/09/2026"
         cfg.tempo_minimo_presenca_minutos = 15
-        cfg.assunto_email = "Certificado - {CURSO}"
-        cfg.corpo_email = "Olá {nome}, seu certificado está pronto."
+        cfg.assunto_email = "Certificado - {nome_curso}"
+        cfg.corpo_email = "Olá {nome_participante}, seu certificado está pronto."
         cfg.campos_editados_manualmente = ["carga_horaria", "data_inicio", "data_fim", "data_emissao"]
         salvar_curso_json(self.temp_curso / "curso.json", cfg)
 
@@ -472,7 +472,7 @@ class TestE2EPipeline(unittest.TestCase):
             cfg_sec3.data_fim = "02/08/2026"
             cfg_sec3.data_emissao = "02/08/2026"
             cfg_sec3.ignorar_emails = ["org@anm.gov.br"]
-            cfg_sec3.corpo_email = "Olá {nome}, certificado {CURSO}."
+            cfg_sec3.corpo_email = "Olá {nome_participante}, certificado {nome_curso}."
             cfg_sec3.campos_editados_manualmente = ["carga_horaria", "data_inicio", "data_fim", "data_emissao"]
 
             arq_serv = raiz_sec3 / "serv_tmp.xlsx"

@@ -16,11 +16,12 @@ CURRENT_CURSO_SCHEMA_VERSION = 1
 CURRENT_APP_SCHEMA_VERSION = 1
 
 DEFAULT_LOCAL_EMISSAO = "Brasília — DF"
-DEFAULT_ASSUNTO_EMAIL = "Certificado - Curso {CURSO}"
+DEFAULT_ASSUNTO_EMAIL = "Certificado - Curso {nome_curso}"
 DEFAULT_CORPO_EMAIL = (
-    "Prezada(o) {nome},\n\n"
+    "Prezada(o) {nome_participante},\n\n"
     "Esta é uma mensagem automatizada. Não é necessário respondê-la.\n\n"
-    "Encaminhamos, em anexo, o certificado referente à sua participação no curso “{CURSO}”.\n\n"
+    "Encaminhamos, em anexo, o certificado referente à sua participação no curso “{nome_curso}” "
+    "({periodo}), com carga horária de {carga_horaria}.\n\n"
     "Agradecemos pela participação.\n\n"
     "Atenciosamente,\n\n"
     "Divisão de Capacitação e Movimentação – DIVCAM/SGP/ANM\n"

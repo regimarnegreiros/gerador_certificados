@@ -5,6 +5,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from core.certificados import formatar_carga_horaria
+from core.emails import renderizar_assunto_email
 from core.presenca.abas_participacao import _calcular_tempo_medio_encontro_seg
 from core.presenca.tempo_texto import segundos_em_formato_hh_mm_ss, tempo_em_segundos
 
@@ -284,13 +286,7 @@ def formatar_valor_configuracao(chave: str, valor: Any, config: Dict[str, Any]) 
         return val_str
 
     if chave == "CARGA_HORARIA":
-        try:
-            num = float(val_str.replace(",", "."))
-            if num.is_integer():
-                return f"{int(num)} horas" if int(num) != 1 else "1 hora"
-            return f"{num} horas"
-        except (ValueError, TypeError):
-            return f"{val_str} horas"
+        return formatar_carga_horaria(val_str)
 
     elif chave in ("PERCENTUAL_MINIMO_CARGA", "PERCENTUAL_MINIMO_ENCONTROS"):
         try:
@@ -318,8 +314,7 @@ def formatar_valor_configuracao(chave: str, valor: Any, config: Dict[str, Any]) 
         return val_str
 
     elif chave == "ASSUNTO_EMAIL":
-        nome_curso = config.get("NOME_DO_CURSO", "")
-        return val_str.replace("{CURSO}", nome_curso).replace("{curso}", nome_curso)
+        return renderizar_assunto_email(val_str, nome=None, config=config)
 
     elif chave in ("CUSTO_TOTAL_EM_REAIS", "CUSTO_TOTAL_REAIS", "CUSTO_TOTAL"):
         try:

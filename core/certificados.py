@@ -93,6 +93,25 @@ def periodo_por_extenso(data_inicio_str: str, data_fim_str: str) -> Tuple[str, s
     return "período", periodo
 
 
+def formatar_carga_horaria(valor: Any) -> str:
+    """Formata a carga horária no padrão institucional ('20 horas', '1 hora')."""
+    if valor is None:
+        return ""
+    val_str = str(valor).strip()
+    if not val_str:
+        return ""
+    try:
+        num = float(val_str.replace(",", "."))
+        if num.is_integer():
+            inteiro = int(num)
+            return "1 hora" if inteiro == 1 else f"{inteiro} horas"
+        return f"{num} horas"
+    except (ValueError, TypeError):
+        if "hora" in val_str.lower():
+            return val_str
+        return f"{val_str} horas"
+
+
 def nome_seguro_arquivo(nome: str) -> str:
     """Higieniza o nome para ser usado como nome de arquivo válido no Windows."""
     nome = re.sub(r'[\\/*?:"<>|\x00-\x1f\x7f]', "", str(nome))

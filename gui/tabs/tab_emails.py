@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -31,16 +31,21 @@ from core.config import (
     ConfigValidationError,
     CursoConfig,
     DEFAULT_ASSUNTO_EMAIL,
+    DEFAULT_CORPO_EMAIL,
     carregar_curso_json,
     email_parece_valido,
     obter_configuracao,
 )
 from core.cursos_repo import salvar_curso
 from core.emails import (
+    MARCADORES_EMAIL,
+    MARCADORES_EMAIL_META,
     criar_corpo_email,
+    encontrar_marcadores_desconhecidos,
     enviar_email_teste,
     enviar_todos_emails,
     localizar_certificado_pdf,
+    renderizar_assunto_email,
 )
 from core.diagnostico import RelatorioDiagnosticoAmbiente
 from core.validator import listar_arquivos_validos
@@ -81,6 +86,8 @@ class TabEmailsWidget(QWidget):
         self._pode_testar_dest = False
         self._pode_enviar_lote = False
         self._dlg_expandido: Optional[_DialogEnvioExpandido] = None
+        self._ultimo_campo_email_focado: Optional[QWidget] = None
+        self._botoes_marcadores: Dict[str, QPushButton] = {}
         self._construir_ui()
 
     def _construir_ui(self) -> None:
@@ -110,45 +117,59 @@ class TabEmailsWidget(QWidget):
         em_v.setContentsMargins(14, 9, 14, 9)
         em_v.setSpacing(6)
 
-        topo_em = QHBoxLayout()
-        topo_em.setSpacing(6)
         lbl_em = QLabel("1. Assunto e Mensagem do E-mail (Outlook)")
         lbl_em.setProperty("class", "SectionHeader")
+        em_v.addWidget(lbl_em)
 
-        lbl_tags = QLabel("Inserir no texto:")
+        barra_tags = QHBoxLayout()
+        barra_tags.setSpacing(6)
+        lbl_tags = QLabel("Inserir marcador:")
         lbl_tags.setProperty("class", "MutedText")
+        barra_tags.addWidget(lbl_tags)
 
-        btn_tag_nome = QPushButton("+ {nome}")
-        btn_tag_nome.setObjectName("TagChipButton")
-        btn_tag_nome.setToolTip("Inserir marcador do nome do participante no corpo")
-        btn_tag_nome.clicked.connect(lambda: self._inserir_marcador("{nome}"))
+        for marcador, rotulo, tooltip in MARCADORES_EMAIL_META:
+            btn_tag = QPushButton(rotulo)
+            btn_tag.setObjectName("TagChipButton")
+            btn_tag.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn_tag.setToolTip(tooltip)
+            btn_tag.clicked.connect(lambda _chk=False, m=marcador: self._inserir_marcador(m))
+            self._botoes_marcadores[marcador] = btn_tag
+            barra_tags.addWidget(btn_tag)
 
-        btn_tag_curso = QPushButton("+ {CURSO}")
-        btn_tag_curso.setObjectName("TagChipButton")
-        btn_tag_curso.setToolTip("Inserir marcador do nome oficial do curso no corpo")
-        btn_tag_curso.clicked.connect(lambda: self._inserir_marcador("{CURSO}"))
-
-        topo_em.addWidget(lbl_em, 1)
-        topo_em.addWidget(lbl_tags)
-        topo_em.addWidget(btn_tag_nome)
-        topo_em.addWidget(btn_tag_curso)
-        em_v.addLayout(topo_em)
+        barra_tags.addStretch(1)
+        em_v.addLayout(barra_tags)
 
         form_em = QFormLayout()
         form_em.setSpacing(6)
         self.txt_assunto_email = QLineEdit()
+        self.txt_assunto_email.installEventFilter(self)
         self.txt_assunto_email.textChanged.connect(self._ao_editar_mensagem_email)
         self.txt_corpo_email = _CorpoEmailAutoEdit(altura_minima=115)
+        self.txt_corpo_email.installEventFilter(self)
         self.txt_corpo_email.textChanged.connect(self._ao_editar_mensagem_email)
         form_em.addRow("Assunto:", self.txt_assunto_email)
         form_em.addRow("Corpo:", self.txt_corpo_email)
         em_v.addLayout(form_em)
+
+        self.lbl_aviso_marcadores = QLabel("")
+        self.lbl_aviso_marcadores.setWordWrap(True)
+        self.lbl_aviso_marcadores.setVisible(False)
+        self.lbl_aviso_marcadores.setStyleSheet(
+            "color: #9C6500; background-color: #FEF3C7; border: 1px solid #FDE68A; "
+            "border-radius: 4px; padding: 4px 8px; font-size: 8.5pt;"
+        )
+        em_v.addWidget(self.lbl_aviso_marcadores)
 
         rodape_em = QHBoxLayout()
         rodape_em.setSpacing(8)
         self.lbl_validacao_email = QLabel("")
         self.lbl_validacao_email.setWordWrap(True)
         self.lbl_validacao_email.setVisible(False)
+
+        self.btn_restaurar_padrao = QPushButton("Restaurar Padrão")
+        self.btn_restaurar_padrao.setEnabled(False)
+        self.btn_restaurar_padrao.setToolTip("Restaura o assunto e o corpo do e-mail para o texto padrão do sistema")
+        self.btn_restaurar_padrao.clicked.connect(self._ao_restaurar_padrao_email)
 
         btn_preview = QPushButton("Pré-visualizar E-mail")
         btn_preview.clicked.connect(self._ao_previsualizar_email)
@@ -166,6 +187,7 @@ class TabEmailsWidget(QWidget):
         rodape_em.addWidget(self.lbl_validacao_email)
         rodape_em.addStretch(1)
         rodape_em.addWidget(self.lbl_feedback_salvar)
+        rodape_em.addWidget(self.btn_restaurar_padrao)
         rodape_em.addWidget(btn_preview)
         rodape_em.addWidget(self.btn_salvar_email)
         em_v.addLayout(rodape_em)
@@ -271,34 +293,124 @@ class TabEmailsWidget(QWidget):
         self.painel_envio.limpar_registros()
         self.atualizar_dados()
 
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            event.type() == QEvent.Type.FocusIn
+            and obj in (self.txt_assunto_email, self.txt_corpo_email)
+        ):
+            self._ultimo_campo_email_focado = obj
+        return super().eventFilter(obj, event)
+
     def _inserir_marcador(self, marcador: str) -> None:
-        self.txt_corpo_email.insertPlainText(marcador)
-        self.txt_corpo_email.setFocus()
+        if self.txt_assunto_email.hasFocus() or (
+            not self.txt_corpo_email.hasFocus()
+            and self._ultimo_campo_email_focado is self.txt_assunto_email
+        ):
+            self.txt_assunto_email.insert(marcador)
+            self.txt_assunto_email.setFocus()
+        else:
+            self.txt_corpo_email.insertPlainText(marcador)
+            self.txt_corpo_email.setFocus()
+
+    def esta_no_texto_padrao(self) -> bool:
+        """Retorna True se assunto e corpo atuais coincidem com os templates padrão."""
+        return (
+            self.txt_assunto_email.text().strip() == DEFAULT_ASSUNTO_EMAIL
+            and self.txt_corpo_email.toPlainText() == DEFAULT_CORPO_EMAIL
+        )
+
+    def _ao_restaurar_padrao_email(self) -> None:
+        if self.esta_no_texto_padrao():
+            return
+        resp = QMessageBox.question(
+            self,
+            "Restaurar texto padrão",
+            "Deseja restaurar o assunto e a mensagem do e-mail para o texto padrão do sistema?\n\n"
+            "As alterações atuais não salvas serão substituídas.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if resp != QMessageBox.StandardButton.Yes:
+            return
+
+        self._carregando_email = True
+        try:
+            self.txt_assunto_email.blockSignals(True)
+            self.txt_corpo_email.blockSignals(True)
+            self.txt_assunto_email.setText(DEFAULT_ASSUNTO_EMAIL)
+            self.txt_corpo_email.setPlainText(DEFAULT_CORPO_EMAIL)
+        finally:
+            self.txt_assunto_email.blockSignals(False)
+            self.txt_corpo_email.blockSignals(False)
+            self._carregando_email = False
+
+        self.txt_corpo_email.ajustar_altura()
+        self._atualizar_estado_mensagem()
 
     def _ao_previsualizar_email(self) -> None:
-        nome_curso = (self._cfg.nome_do_curso.strip() if self._cfg is not None else "") or "Curso Exemplo"
+        cfg = self._cfg
+        nome_curso = (cfg.nome_do_curso.strip() if cfg is not None else "") or "Curso Exemplo"
+        carga_horaria = cfg.carga_horaria if (cfg is not None and cfg.carga_horaria > 0) else 20
+        data_inicio = cfg.data_inicio.strip() if cfg is not None else ""
+        data_fim = cfg.data_fim.strip() if cfg is not None else ""
+        if not data_inicio:
+            data_inicio = "14/09/2026"
+            if not data_fim:
+                data_fim = "18/09/2026"
+
         dados_sel = self.cmb_participante_teste.currentData() or {}
         nome_exemplo = str(dados_sel.get("nome", "") or "").strip() or "Maria da Silva"
         assunto = self.txt_assunto_email.text().strip() or DEFAULT_ASSUNTO_EMAIL
-        assunto_render = assunto.replace("{CURSO}", nome_curso).replace("{nome}", nome_exemplo)
+        assunto_render = renderizar_assunto_email(
+            assunto_template=assunto,
+            nome=nome_exemplo,
+            nome_curso=nome_curso,
+            carga_horaria=carga_horaria,
+            data_inicio=data_inicio,
+            data_fim=data_fim,
+        )
         corpo_render = criar_corpo_email(
             nome=nome_exemplo,
             template_corpo=self.txt_corpo_email.toPlainText(),
             nome_curso=nome_curso,
+            carga_horaria=carga_horaria,
+            data_inicio=data_inicio,
+            data_fim=data_fim,
         )
 
         dlg = QDialog(self)
         dlg.setWindowTitle("Pré-visualização do E-mail")
-        dlg.resize(560, 360)
+        dlg.resize(600, 420)
         v = QVBoxLayout(dlg)
-        lbl_ass = QLabel(f"Assunto: {assunto_render}")
-        lbl_ass.setStyleSheet("font-weight: 700; color: #071D41;")
-        lbl_ass.setWordWrap(True)
+        v.setSpacing(8)
+        v.setContentsMargins(14, 12, 14, 12)
+
+        lbl_ass_titulo = QLabel("Assunto:")
+        lbl_ass_titulo.setStyleSheet("font-weight: 700; color: #1F4E78;")
+
+        caixa_assunto = QFrame()
+        caixa_assunto.setStyleSheet(
+            "QFrame { background-color: #FFFFFF; border: 1px solid #D6DEE8; border-radius: 4px; }"
+        )
+        caixa_ass_l = QVBoxLayout(caixa_assunto)
+        caixa_ass_l.setContentsMargins(8, 6, 8, 6)
+        lbl_ass_valor = QLabel(assunto_render)
+        lbl_ass_valor.setObjectName("PreviewAssuntoValor")
+        lbl_ass_valor.setWordWrap(True)
+        lbl_ass_valor.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lbl_ass_valor.setStyleSheet("font-weight: 600; color: #071D41; background: transparent; border: none;")
+        caixa_ass_l.addWidget(lbl_ass_valor)
+
+        lbl_corpo_titulo = QLabel("Mensagem:")
+        lbl_corpo_titulo.setStyleSheet("font-weight: 700; color: #1F4E78;")
         txt = QPlainTextEdit(corpo_render)
         txt.setReadOnly(True)
         btn_ok = QPushButton("Fechar")
         btn_ok.clicked.connect(dlg.accept)
-        v.addWidget(lbl_ass)
+
+        v.addWidget(lbl_ass_titulo)
+        v.addWidget(caixa_assunto)
+        v.addWidget(lbl_corpo_titulo)
         v.addWidget(txt, 1)
         v.addWidget(btn_ok, 0, Qt.AlignmentFlag.AlignRight)
         dlg.exec()
@@ -319,6 +431,30 @@ class TabEmailsWidget(QWidget):
             aplicar_estado_validacao_campo(self.txt_corpo_email, "")
             self.lbl_validacao_email.setText("")
             self.lbl_validacao_email.setVisible(False)
+
+        desconhecidos = encontrar_marcadores_desconhecidos(
+            self.txt_assunto_email.text(),
+            self.txt_corpo_email.toPlainText(),
+        )
+        if desconhecidos:
+            lista_desc = ", ".join(desconhecidos)
+            lista_validos = ", ".join(MARCADORES_EMAIL)
+            self.lbl_aviso_marcadores.setText(
+                f"Aviso: marcador(es) não reconhecido(s): {lista_desc}. "
+                f"Marcadores disponíveis: {lista_validos}."
+            )
+            self.lbl_aviso_marcadores.setVisible(True)
+        else:
+            self.lbl_aviso_marcadores.setText("")
+            self.lbl_aviso_marcadores.setVisible(False)
+
+        pode_restaurar = self._pasta_curso is not None and not self.esta_no_texto_padrao()
+        self.btn_restaurar_padrao.setEnabled(pode_restaurar)
+        self.btn_restaurar_padrao.setToolTip(
+            "Restaura o assunto e o corpo do e-mail para o texto padrão do sistema"
+            if pode_restaurar
+            else "O assunto e o corpo já estão no texto padrão"
+        )
 
         pode_salvar = self._pasta_curso is not None and corpo_valido
         self._ctrl_salvar_email.definir_alterado(self.tem_alteracoes_nao_salvas(), habilitado=pode_salvar)

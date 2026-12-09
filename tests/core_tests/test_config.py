@@ -37,8 +37,8 @@ class TestConfig(TempDirTestCase):
             percentual_minimo_carga=0.75,
             percentual_minimo_encontros=0.75,
             tempo_minimo_presenca_minutos=30,
-            assunto_email="Certificado - {CURSO}",
-            corpo_email="Olá {nome}, segue certificado do curso {CURSO}.",
+            assunto_email="Certificado - {nome_curso}",
+            corpo_email="Olá {nome_participante}, segue certificado do curso {nome_curso}.",
         )
         salvar_curso_json(caminho_json, cfg_obj)
         carregado = carregar_curso_json(caminho_json)
@@ -48,7 +48,7 @@ class TestConfig(TempDirTestCase):
         self.assertEqual(config["CARGA_HORARIA"], 16)
         self.assertEqual(config["PERCENTUAL_MINIMO_CARGA"], 0.75)
         self.assertEqual(config["PERCENTUAL_MINIMO_ENCONTROS"], 0.75)
-        self.assertIn("Olá {nome}", config["CORPO_EMAIL"])
+        self.assertIn("Olá {nome_participante}", config["CORPO_EMAIL"])
 
     def test_config_json_erros_validacao(self):
         raw_invalido = {

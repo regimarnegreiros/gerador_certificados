@@ -13,14 +13,19 @@ import pandas as pd
 from pypdf import PdfWriter
 
 from tests._fixtures import DIRETORIO_RAIZ as diretorio_raiz, TempDirTestCase
-from core.config import DEFAULT_CORPO_EMAIL
+from core.config import DEFAULT_ASSUNTO_EMAIL, DEFAULT_CORPO_EMAIL
 from core.certificados import (
+    formatar_carga_horaria,
     periodo_por_extenso,
     nome_seguro_arquivo,
     juntar_certificados_pdf,
     carregar_relatorio_presenca,
 )
-from core.emails import criar_corpo_email
+from core.emails import (
+    criar_corpo_email,
+    encontrar_marcadores_desconhecidos,
+    renderizar_assunto_email,
+)
 
 
 class TestCertificadosEmails(TempDirTestCase):
@@ -38,16 +43,66 @@ class TestCertificadosEmails(TempDirTestCase):
         self.assertEqual(nome_seguro_arquivo('José da Silva / "Diretor"'), "JOSÉ_DA_SILVA_DIRETOR")
 
     def test_corpo_email_padrao_divcam_e_limpeza(self):
+        self.assertEqual(DEFAULT_ASSUNTO_EMAIL, "Certificado - Curso {nome_curso}")
         self.assertIn("DIVCAM", DEFAULT_CORPO_EMAIL)
         self.assertIn("SGP/ANM", DEFAULT_CORPO_EMAIL)
-        self.assertTrue(DEFAULT_CORPO_EMAIL.startswith("Prezada(o) {nome},"))
+        self.assertTrue(DEFAULT_CORPO_EMAIL.startswith("Prezada(o) {nome_participante},"))
+        for marcador in ("{nome_participante}", "{nome_curso}", "{periodo}", "{carga_horaria}"):
+            self.assertIn(marcador, DEFAULT_CORPO_EMAIL)
 
         texto_final = criar_corpo_email(
             nome="João",
-            template_corpo="# ------------------------------------------------------------\nOlá {nome}, curso {CURSO}!",
+            template_corpo=(
+                "# ------------------------------------------------------------\n"
+                "Olá {nome_participante}, curso {nome_curso} ({periodo}) - {carga_horaria}!"
+            ),
             nome_curso="Direito",
+            carga_horaria=20,
+            data_inicio="14/09/2026",
+            data_fim="18/09/2026",
         )
-        self.assertEqual(texto_final, "Olá João, curso Direito!")
+        self.assertEqual(texto_final, "Olá João, curso Direito (14 a 18 de setembro de 2026) - 20 horas!")
+
+        texto_um_dia = criar_corpo_email(
+            nome="Maria",
+            template_corpo=DEFAULT_CORPO_EMAIL,
+            nome_curso="Ética Pública",
+            carga_horaria=1,
+            data_inicio="14/09/2026",
+            data_fim="",
+        )
+        self.assertIn("Prezada(o) Maria,", texto_um_dia)
+        self.assertIn("curso “Ética Pública” (14 de setembro de 2026), com carga horária de 1 hora.", texto_um_dia)
+
+    def test_formatacao_carga_horaria_assunto_e_marcadores_desconhecidos(self):
+        self.assertEqual(formatar_carga_horaria(20), "20 horas")
+        self.assertEqual(formatar_carga_horaria(1), "1 hora")
+        self.assertEqual(formatar_carga_horaria("16,5"), "16.5 horas")
+        self.assertEqual(formatar_carga_horaria(""), "")
+
+        assunto = renderizar_assunto_email(
+            "Certificado {nome_curso} ({carga_horaria} | {periodo}) - {nome_participante}",
+            nome="Carlos",
+            config={
+                "NOME_DO_CURSO": "Gestão",
+                "CARGA_HORARIA": 8,
+                "DATA_INICIO": "10/08/2026",
+                "DATA_FIM": "12/08/2026",
+            },
+        )
+        self.assertEqual(assunto, "Certificado Gestão (8 horas | 10 a 12 de agosto de 2026) - Carlos")
+
+        self.assertEqual(
+            encontrar_marcadores_desconhecidos(
+                "Certificado {CURSO} {nome_curso}",
+                "Olá {nome}, {nome_cursos} e {CURSO}",
+            ),
+            ["{CURSO}", "{nome}", "{nome_cursos}"],
+        )
+        self.assertEqual(
+            encontrar_marcadores_desconhecidos(DEFAULT_ASSUNTO_EMAIL, DEFAULT_CORPO_EMAIL),
+            [],
+        )
 
     def test_juntar_pdfs_separado(self):
         pasta_pdf = self.temp_dir / "pdfs"
@@ -371,7 +426,7 @@ class TestCertificadosEmails(TempDirTestCase):
                 df_aptos=df_aptos,
                 pasta_pdf=pasta_pdf_em,
                 pasta_logs=pasta_logs_em,
-                config={"NOME_DO_CURSO": "Teste", "CORPO_EMAIL": "Olá {nome}"},
+                config={"NOME_DO_CURSO": "Teste", "CORPO_EMAIL": "Olá {nome_participante}"},
                 on_log=lambda n, m: logs_em.append((n, m)),
                 on_progress=lambda a, t, d: progs_em.append((a, t, d)),
                 on_item_status=on_item,
@@ -383,6 +438,62 @@ class TestCertificadosEmails(TempDirTestCase):
         self.assertEqual(len(itens_status), 1)
         self.assertEqual(itens_status[0]["Status"], "ENVIADO")
         self.assertTrue(any(pasta_logs_em.glob("log_envio_*.xlsx")))
+
+    def test_enviar_email_teste_e_todos_renderizam_quatro_marcadores(self):
+        from unittest.mock import MagicMock, patch
+        import core.emails as email_mod
+
+        pasta_pdf = self.temp_dir / "email_4_tags_pdf"
+        pasta_logs = self.temp_dir / "email_4_tags_logs"
+        pasta_pdf.mkdir()
+        pdf_ana = pasta_pdf / "CERT_ANA_SILVA.pdf"
+        pdf_ana.write_text("pdf", encoding="utf-8")
+
+        cfg = {
+            "NOME_DO_CURSO": "Fiscalização Ambiental",
+            "CARGA_HORARIA": 12,
+            "DATA_INICIO": "05/10/2026",
+            "DATA_FIM": "07/10/2026",
+            "ASSUNTO_EMAIL": "Certificado {nome_curso} - {carga_horaria} ({periodo})",
+            "CORPO_EMAIL": "Olá {nome_participante}, curso {nome_curso}, {carga_horaria}, {periodo}.",
+        }
+
+        fake_mail_teste = MagicMock()
+        fake_outlook = MagicMock()
+        fake_outlook.CreateItem.return_value = fake_mail_teste
+        with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook):
+            email_mod.enviar_email_teste(
+                caminho_pdf=pdf_ana,
+                nome="Ana Silva",
+                email_destinatario="ana@anm.gov.br",
+                config=cfg,
+                abrir_no_outlook=True,
+            )
+
+        self.assertEqual(
+            fake_mail_teste.Subject,
+            "Certificado Fiscalização Ambiental - 12 horas (5 a 7 de outubro de 2026)",
+        )
+        self.assertEqual(
+            fake_mail_teste.Body,
+            "Olá Ana Silva, curso Fiscalização Ambiental, 12 horas, 5 a 7 de outubro de 2026.",
+        )
+
+        fake_mail_lote = MagicMock()
+        fake_outlook.CreateItem.return_value = fake_mail_lote
+        df_aptos = pd.DataFrame([{"Nome": "Ana Silva", "Email": "ana@anm.gov.br"}])
+        with patch.object(email_mod, "conectar_outlook", return_value=fake_outlook):
+            df_env = email_mod.enviar_todos_emails(
+                df_aptos=df_aptos,
+                pasta_pdf=pasta_pdf,
+                pasta_logs=pasta_logs,
+                config=cfg,
+                intervalo_segundos=0.0,
+            )
+
+        self.assertEqual(len(df_env), 1)
+        self.assertEqual(fake_mail_lote.Subject, fake_mail_teste.Subject)
+        self.assertEqual(fake_mail_lote.Body, fake_mail_teste.Body)
 
 
 if __name__ == "__main__":
