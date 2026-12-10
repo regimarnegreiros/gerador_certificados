@@ -19,7 +19,7 @@ from core.presenca.tempo_texto import (
 )
 
 
-UORG_EXTERNO = "Externo / Não identificado"
+UORG_EXTERNO = "Externo"
 
 
 def criar_aba_presencas(relatorio: pd.DataFrame, quantidade_encontros: int) -> pd.DataFrame:

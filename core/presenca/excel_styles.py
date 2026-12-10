@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Union
 
 import pandas as pd
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from core.caminhos import (
     abrir_arquivo,
@@ -265,10 +266,14 @@ def ajustar_largura_colunas(planilha):
         return
 
     if planilha.title == "Participação por UORG":
-        maior_uorg = max((len(str(c.value)) for c in planilha["A"] if c.value is not None), default=28)
-        planilha.column_dimensions["A"].width = min(max(maior_uorg + 4, 32), 55)
-        planilha.column_dimensions["B"].width = 22
-        planilha.column_dimensions["C"].width = 16
+        maior_uorg = max((len(str(c.value)) for c in planilha["A"] if c.value is not None), default=12)
+        planilha.column_dimensions["A"].width = min(max(maior_uorg + 3, 16), 55)
+        planilha.column_dimensions["B"].width = 20
+        planilha.column_dimensions["C"].width = 14
+        return
+
+    if planilha.title == "Participantes":
+        ajustar_larguras_participantes_palestra(planilha)
         return
 
     for coluna in planilha.columns:
@@ -276,6 +281,36 @@ def ajustar_largura_colunas(planilha):
         letra = coluna[0].column_letter
         largura = min(maior + 3, 50)
         planilha.column_dimensions[letra].width = max(largura, 12)
+
+
+def ajustar_larguras_participantes_palestra(planilha) -> None:
+    """
+    Compacta horizontalmente a aba 'Participantes' da Palestra:
+    - Permite quebra de linha nos cabeçalhos com altura confortável na linha 1
+    - Calcula a menor largura segura baseada no conteúdo exibido (sem cortar dados)
+    """
+    planilha.row_dimensions[1].height = 30
+    alinh_cab = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    for col_idx in range(1, planilha.max_column + 1):
+        cel_cab = planilha.cell(row=1, column=col_idx)
+        cel_cab.alignment = alinh_cab
+        cab = str(cel_cab.value or "").strip()
+        letra = get_column_letter(col_idx)
+
+        maior_palavra_cab = max((len(p) for p in cab.split()), default=len(cab))
+        if cab == "Tempo na Palestra":
+            maior_dado = 8  # formato "00:00:00"
+        elif cab == "% da Duração":
+            maior_dado = 6  # formato "100.0%"
+        else:
+            maior_dado = max(
+                (len(str(planilha.cell(row=r, column=col_idx).value or "")) for r in range(2, planilha.max_row + 1)),
+                default=0,
+            )
+
+        largura = min(max(maior_palavra_cab, maior_dado) + 2.5, 55.0)
+        planilha.column_dimensions[letra].width = max(largura, 7.5)
 
 
 def formatar_cabecalho(planilha, estilos):
@@ -548,8 +583,8 @@ def exportar_excel_palestra(
     def _gravar(caminho_final):
         mapa_valores_cacheados: Dict[str, Dict[str, Any]] = {}
         with pd.ExcelWriter(caminho_final, engine="openpyxl") as writer:
-            df_indicadores.to_excel(writer, sheet_name="Indicadores", index=False)
             df_participantes.to_excel(writer, sheet_name="Participantes", index=False)
+            df_indicadores.to_excel(writer, sheet_name="Indicadores", index=False)
             if df_uorg is not None:
                 df_uorg.to_excel(writer, sheet_name="Participação por UORG", index=False)
             if df_custos is not None and not df_custos.empty:
