@@ -728,7 +728,6 @@ def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cac
 
 def formatar_aba_uorg_palestra(planilha, estilos, workbook=None, mapa_cacheados=None):
     """Formata a aba 'Participação por UORG' da Palestra com fórmulas dinâmicas."""
-    planilha.row_dimensions[1].height = 28
     borda = borda_fina_cinza()
 
     cabs = listar_cabecalhos(planilha)
@@ -749,7 +748,6 @@ def formatar_aba_uorg_palestra(planilha, estilos, workbook=None, mapa_cacheados=
             col_status_p = encontrar_coluna(cabs_p, exatos=("Status",), default="F") or "F"
 
     for num_linha in range(2, planilha.max_row + 1):
-        planilha.row_dimensions[num_linha].height = 22
         cor_fundo = estilos["linha_par"] if num_linha % 2 == 0 else estilos["linha_impar"]
         for col_idx in range(1, planilha.max_column + 1):
             cel = planilha.cell(row=num_linha, column=col_idx)

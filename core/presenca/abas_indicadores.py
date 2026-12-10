@@ -671,16 +671,6 @@ def criar_aba_informacoes_palestra(
     cfg = config or {}
     val_h_ini, val_h_fim, _, _ = _resumir_horarios_encontros(cfg)
 
-    emails_ign = [str(e).strip() for e in (cfg.get("IGNORAR_EMAILS") or []) if str(e).strip()]
-    emails_txt = ", ".join(emails_ign) if emails_ign else "Nenhum"
-
-    if tem_convidados:
-        conv_txt = f"Informada ({nome_convidados})" if nome_convidados else "Informada"
-    else:
-        conv_txt = "Não informada (palestra aberta)"
-
-    serv_txt = "Utilizada (servidores.xlsx)" if tem_servidores else "Não cadastrada"
-
     palestrante = str(cfg.get("PALESTRANTE", "") or "").strip() or "-"
     observacoes = str(cfg.get("OBSERVACOES", "") or "").strip() or "-"
 
@@ -724,21 +714,6 @@ def criar_aba_informacoes_palestra(
             "Item": "Custo Total",
             "Configuração": formatar_valor_configuracao("CUSTO_TOTAL_EM_REAIS", cfg.get("CUSTO_TOTAL_EM_REAIS", 0.0), cfg),
             "Observação": "Investimento total informado para a palestra.",
-        },
-        {
-            "Item": "E-mails Ignorados",
-            "Configuração": emails_txt,
-            "Observação": "Palestrante, mediadores e organizadores desconsiderados na apuração.",
-        },
-        {
-            "Item": "Lista de Convidados",
-            "Configuração": conv_txt,
-            "Observação": "Define se houve cruzamento com inscritos (mantendo quem acessou via link) ou apuração aberta pelo Teams.",
-        },
-        {
-            "Item": "Lista de Servidores",
-            "Configuração": serv_txt,
-            "Observação": "Base global utilizada para enriquecer a UORG dos servidores participantes.",
         },
     ]
     return pd.DataFrame(linhas)

@@ -255,6 +255,16 @@ class TestPalestrasCore(TempDirTestCase):
         formulas_cust = {ws_cust_f.cell(r, 1).value: ws_cust_f.cell(r, 2).value for r in range(2, ws_cust_f.max_row + 1)}
         self.assertTrue(str(formulas_cust["Custo por participante"]).startswith("=IF("))
         self.assertNotIn("Custo por certificado", formulas_cust)
+
+        ws_uorg_f = wb_f["Participação por UORG"]
+        for r in range(1, ws_uorg_f.max_row + 1):
+            self.assertIsNone(ws_uorg_f.row_dimensions[r].height)
+
+        ws_info_f = wb_f["Informações da Palestra"]
+        itens_info = {ws_info_f.cell(r, 1).value for r in range(2, ws_info_f.max_row + 1)}
+        self.assertNotIn("E-mails Ignorados", itens_info)
+        self.assertNotIn("Lista de Convidados", itens_info)
+        self.assertNotIn("Lista de Servidores", itens_info)
         wb_f.close()
 
         # Verifica leitura com data_only=True (cache XML) e carregador
