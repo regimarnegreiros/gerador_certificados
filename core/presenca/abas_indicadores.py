@@ -468,3 +468,254 @@ def criar_aba_informacoes_curso(config: Optional[Dict[str, Any]] = None) -> pd.D
     ]
 
     return pd.DataFrame(linhas)
+
+
+def _extrair_custo_total_config(config: Optional[Dict[str, Any]]) -> float:
+    if not config:
+        return 0.0
+    if not any(k in config for k in ("CUSTO_TOTAL_EM_REAIS", "CUSTO_TOTAL_REAIS", "CUSTO_TOTAL")):
+        return 0.0
+    custo_raw = config.get("CUSTO_TOTAL_EM_REAIS", config.get("CUSTO_TOTAL_REAIS", config.get("CUSTO_TOTAL", 0.0)))
+    try:
+        if isinstance(custo_raw, str):
+            limpo = custo_raw.replace("R$", "").replace("r$", "").strip()
+            if "," in limpo and "." in limpo:
+                limpo = limpo.replace(".", "").replace(",", ".")
+            elif "," in limpo:
+                limpo = limpo.replace(",", ".")
+            return float(limpo)
+        return float(custo_raw or 0.0)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _calcular_metricas_palestra(
+    df_participantes: pd.DataFrame,
+    tem_convidados: bool,
+    duracao_prevista_horas: float,
+    duracao_realizada_seg: int,
+) -> Dict[str, Any]:
+    total_convidados = len(df_participantes) if tem_convidados else 0
+    validos_df = df_participantes[df_participantes["Status"] == "Presente"] if not df_participantes.empty else df_participantes
+    insuf_df = df_participantes[df_participantes["Status"] == "Tempo insuficiente"] if not df_participantes.empty else df_participantes
+    ausentes_df = df_participantes[df_participantes["Status"] == "Ausente"] if not df_participantes.empty else df_participantes
+
+    participantes_validos = len(validos_df)
+    entradas_insuficientes = len(insuf_df)
+    ausentes = len(ausentes_df)
+
+    taxa_comparecimento = (participantes_validos / total_convidados) if (tem_convidados and total_convidados > 0) else 0.0
+
+    duracao_prevista_seg = int(round(max(0.0, float(duracao_prevista_horas or 0.0)) * 3600.0))
+    if not validos_df.empty and "Tempo na Palestra" in validos_df.columns:
+        tempos_validos_seg = [
+            int(round(float(v) * 86400.0)) if isinstance(v, (int, float)) else tempo_em_segundos(v)
+            for v in validos_df["Tempo na Palestra"]
+        ]
+        tempo_medio_seg = int(round(sum(tempos_validos_seg) / len(tempos_validos_seg))) if tempos_validos_seg else 0
+    else:
+        tempo_medio_seg = 0
+
+    taxa_retencao = (tempo_medio_seg / duracao_prevista_seg) if duracao_prevista_seg > 0 else 0.0
+
+    if participantes_validos > 0:
+        cam_sim = int((validos_df["Câmera"] == "Sim").sum())
+        mic_sim = int((validos_df["Microfone"] == "Sim").sum())
+        pct_camera = cam_sim / participantes_validos
+        pct_microfone = mic_sim / participantes_validos
+    else:
+        pct_camera = 0.0
+        pct_microfone = 0.0
+
+    total_maos = int(df_participantes["Mãos levantadas"].sum()) if not df_participantes.empty else 0
+    total_reacoes = int(df_participantes["Reações"].sum()) if not df_participantes.empty else 0
+
+    return {
+        "tem_convidados": tem_convidados,
+        "convidados": total_convidados,
+        "participantes_validos": participantes_validos,
+        "entradas_insuficientes": entradas_insuficientes,
+        "ausentes": ausentes,
+        "taxa_comparecimento": taxa_comparecimento,
+        "duracao_prevista_seg": duracao_prevista_seg,
+        "duracao_realizada_seg": int(max(0, duracao_realizada_seg)),
+        "tempo_medio_seg": tempo_medio_seg,
+        "taxa_retencao": taxa_retencao,
+        "pct_camera": pct_camera,
+        "pct_microfone": pct_microfone,
+        "total_maos": total_maos,
+        "total_reacoes": total_reacoes,
+    }
+
+
+def criar_aba_indicadores_palestra(
+    df_participantes: pd.DataFrame,
+    tem_convidados: bool,
+    duracao_prevista_horas: float,
+    duracao_realizada_seg: int,
+) -> pd.DataFrame:
+    """Cria a aba 'Indicadores' para o relatório de Palestra."""
+    m = _calcular_metricas_palestra(
+        df_participantes=df_participantes,
+        tem_convidados=tem_convidados,
+        duracao_prevista_horas=duracao_prevista_horas,
+        duracao_realizada_seg=duracao_realizada_seg,
+    )
+
+    linhas: List[Dict[str, Any]] = []
+    if tem_convidados:
+        linhas.append({"Indicador": "Convidados / inscritos", "Resultado": m["convidados"]})
+    linhas.append({"Indicador": "Participantes válidos", "Resultado": m["participantes_validos"]})
+    linhas.append({"Indicador": "Entradas abaixo do tempo mínimo", "Resultado": m["entradas_insuficientes"]})
+    if tem_convidados:
+        linhas.append({"Indicador": "Taxa de comparecimento", "Resultado": m["taxa_comparecimento"]})
+
+    linhas.extend([
+        {"Indicador": "Duração prevista", "Resultado": m["duracao_prevista_seg"] / 86400.0},
+        {"Indicador": "Duração realizada", "Resultado": m["duracao_realizada_seg"] / 86400.0},
+        {"Indicador": "Tempo médio de participação", "Resultado": m["tempo_medio_seg"] / 86400.0},
+        {"Indicador": "Taxa média de retenção", "Resultado": m["taxa_retencao"]},
+        {"Indicador": "Participações com Câmera", "Resultado": m["pct_camera"]},
+        {"Indicador": "Participações com Microfone", "Resultado": m["pct_microfone"]},
+        {"Indicador": "Total de mãos levantadas", "Resultado": m["total_maos"]},
+        {"Indicador": "Total de reações", "Resultado": m["total_reacoes"]},
+    ])
+    return pd.DataFrame(linhas)
+
+
+def criar_aba_custos_palestra(
+    df_participantes: pd.DataFrame,
+    tem_convidados: bool,
+    duracao_prevista_horas: float,
+    duracao_realizada_seg: int,
+    config: Optional[Dict[str, Any]] = None,
+) -> Optional[pd.DataFrame]:
+    """Cria a aba 'Custos' para Palestra (retorna None quando custo_total <= 0)."""
+    custo_total = _extrair_custo_total_config(config)
+    if custo_total <= 0:
+        return None
+
+    m = _calcular_metricas_palestra(
+        df_participantes=df_participantes,
+        tem_convidados=tem_convidados,
+        duracao_prevista_horas=duracao_prevista_horas,
+        duracao_realizada_seg=duracao_realizada_seg,
+    )
+
+    convidados = m["convidados"]
+    validos = m["participantes_validos"]
+    horas_previstas = float(duracao_prevista_horas or 0.0)
+    horas_realizadas = m["duracao_realizada_seg"] / 3600.0
+    horas_media = m["tempo_medio_seg"] / 3600.0
+
+    custo_por_convidado = (custo_total / convidados) if (tem_convidados and convidados > 0) else 0.0
+    custo_por_valido = (custo_total / validos) if validos > 0 else 0.0
+    custo_por_hora_prev = (custo_total / horas_previstas) if horas_previstas > 0 else 0.0
+    if horas_realizadas > 0:
+        custo_por_hora_real = custo_total / horas_realizadas
+    else:
+        custo_por_hora_real = custo_por_hora_prev
+    custo_por_hora_media = (custo_total / horas_media) if horas_media > 0 else 0.0
+
+    linhas: List[Dict[str, Any]] = []
+    if tem_convidados:
+        linhas.append({"Item": "Convidados / inscritos", "Valor": convidados})
+    linhas.extend([
+        {"Item": "Participantes válidos", "Valor": validos},
+        {"Item": "Custo total", "Valor": custo_total},
+        {"Item": "Duração prevista", "Valor": m["duracao_prevista_seg"] / 86400.0},
+        {"Item": "Duração realizada", "Valor": m["duracao_realizada_seg"] / 86400.0},
+        {"Item": "Tempo médio de participação", "Valor": m["tempo_medio_seg"] / 86400.0},
+    ])
+    if tem_convidados:
+        linhas.append({"Item": "Custo por convidado", "Valor": custo_por_convidado})
+    linhas.extend([
+        {"Item": "Custo por participante válido", "Valor": custo_por_valido},
+        {"Item": "Custo por hora prevista", "Valor": custo_por_hora_prev},
+        {"Item": "Custo por hora realizada", "Valor": custo_por_hora_real},
+        {"Item": "Custo por hora de participação média", "Valor": custo_por_hora_media},
+    ])
+    return pd.DataFrame(linhas)
+
+
+def criar_aba_informacoes_palestra(
+    config: Optional[Dict[str, Any]] = None,
+    tem_convidados: bool = False,
+    nome_convidados: str = "",
+    tem_servidores: bool = False,
+) -> pd.DataFrame:
+    """Cria a aba 'Informações da Palestra' com parâmetros e metadados da apuração."""
+    cfg = config or {}
+    val_h_ini, val_h_fim, _, _ = _resumir_horarios_encontros(cfg)
+
+    emails_ign = [str(e).strip() for e in (cfg.get("IGNORAR_EMAILS") or []) if str(e).strip()]
+    emails_txt = ", ".join(emails_ign) if emails_ign else "Nenhum"
+
+    if tem_convidados:
+        conv_txt = f"Informada ({nome_convidados})" if nome_convidados else "Informada"
+    else:
+        conv_txt = "Não informada (palestra aberta)"
+
+    serv_txt = "Utilizada (servidores.xlsx)" if tem_servidores else "Não cadastrada"
+
+    palestrante = str(cfg.get("PALESTRANTE", "") or "").strip() or "-"
+    observacoes = str(cfg.get("OBSERVACOES", "") or "").strip() or "-"
+
+    linhas = [
+        {
+            "Item": "Nome da Palestra",
+            "Configuração": formatar_valor_configuracao("NOME_DO_CURSO", cfg.get("NOME_DO_CURSO", ""), cfg),
+            "Observação": "Título oficial da palestra avaliada neste relatório.",
+        },
+        {
+            "Item": "Palestrante / Observação",
+            "Configuração": palestrante if observacoes == "-" else (observacoes if palestrante == "-" else f"{palestrante} — {observacoes}"),
+            "Observação": "Palestrante, tema ou observação complementar registrada para o evento.",
+        },
+        {
+            "Item": "Data",
+            "Configuração": formatar_valor_configuracao("DATA_INICIO", cfg.get("DATA_INICIO", ""), cfg),
+            "Observação": "Data de realização da palestra.",
+        },
+        {
+            "Item": "Duração Prevista",
+            "Configuração": formatar_valor_configuracao("CARGA_HORARIA", cfg.get("CARGA_HORARIA", ""), cfg),
+            "Observação": "Duração prevista do evento, utilizada no cálculo de % da Duração e retenção.",
+        },
+        {
+            "Item": "Permanência Mínima",
+            "Configuração": formatar_valor_configuracao("TEMPO_MINIMO_PRESENCA_MINUTOS", cfg.get("TEMPO_MINIMO_PRESENCA_MINUTOS", 30), cfg),
+            "Observação": "Tempo mínimo de permanência para contabilizar o participante como válido ('Presente').",
+        },
+        {
+            "Item": "Horário de Início",
+            "Configuração": val_h_ini,
+            "Observação": "Recorte inicial aplicado às atividades da reunião (se informado).",
+        },
+        {
+            "Item": "Horário de Fim",
+            "Configuração": val_h_fim,
+            "Observação": "Recorte final aplicado às atividades da reunião (se informado).",
+        },
+        {
+            "Item": "Custo Total",
+            "Configuração": formatar_valor_configuracao("CUSTO_TOTAL_EM_REAIS", cfg.get("CUSTO_TOTAL_EM_REAIS", 0.0), cfg),
+            "Observação": "Investimento total informado para a palestra.",
+        },
+        {
+            "Item": "E-mails Ignorados",
+            "Configuração": emails_txt,
+            "Observação": "Palestrante, mediadores e organizadores desconsiderados na apuração.",
+        },
+        {
+            "Item": "Lista de Convidados",
+            "Configuração": conv_txt,
+            "Observação": "Define se houve cruzamento com inscritos ou apuração aberta pelo Teams.",
+        },
+        {
+            "Item": "Lista de Servidores",
+            "Configuração": serv_txt,
+            "Observação": "Base global utilizada para enriquecer a UORG dos servidores participantes.",
+        },
+    ]
+    return pd.DataFrame(linhas)
