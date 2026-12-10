@@ -310,15 +310,28 @@ class TabRelatorioWidget(QWidget):
             self.banner_desatualizado.ocultar()
             aviso_desat = ""
 
+        ind = self._dados_palestra.get("indicadores", {})
         parts = self._dados_palestra.get("participantes", [])
         validos = sum(1 for p in parts if p.get("status") == "Presente")
         insuf = sum(1 for p in parts if p.get("status") == "Tempo insuficiente")
         ausentes = sum(1 for p in parts if p.get("status") == "Ausente")
         if self._dados_palestra.get("tem_convidados"):
-            resumo_cont = (
-                f"Inscritos: {len(parts)}  |  Válidos: {validos}  |  "
-                f"Tempo insuficiente: {insuf}  |  Ausentes: {ausentes}"
+            convidados_qtd = int(
+                ind.get(
+                    "Convidados / inscritos",
+                    sum(1 for p in parts if p.get("convidado", "Sim") != "Não"),
+                )
             )
+            nao_conv_qtd = sum(1 for p in parts if p.get("convidado") == "Não")
+            partes_resumo = [f"Convidados: {convidados_qtd}"]
+            if nao_conv_qtd > 0:
+                partes_resumo.append(f"Não convidados: {nao_conv_qtd}")
+            partes_resumo.extend([
+                f"Válidos: {validos}",
+                f"Tempo insuficiente: {insuf}",
+                f"Ausentes: {ausentes}",
+            ])
+            resumo_cont = "  |  ".join(partes_resumo)
         else:
             resumo_cont = (
                 f"Participantes na reunião: {len(parts)}  |  Válidos: {validos}  |  "

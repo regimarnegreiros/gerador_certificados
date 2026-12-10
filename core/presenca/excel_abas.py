@@ -585,6 +585,7 @@ def formatar_aba_participantes_palestra(planilha, estilos, workbook=None, mapa_c
     col_tempo = encontrar_coluna(cabs, exatos=("Tempo na Palestra",))
     col_pct = encontrar_coluna(cabs, exatos=("% da Duração",))
     col_status = encontrar_coluna(cabs, exatos=("Status",))
+    col_conv = encontrar_coluna(cabs, exatos=("Convidado",))
 
     mapa_info = (
         mapear_linhas_por_rotulo(workbook["Informações da Palestra"])
@@ -630,6 +631,20 @@ def formatar_aba_participantes_palestra(planilha, estilos, workbook=None, mapa_c
                     ),
                 )
 
+    if col_conv and planilha.max_row >= 2:
+        faixa_conv = f"{col_conv}2:{col_conv}{planilha.max_row}"
+        fonte_nao_conv = Font(color="155EEF", bold=True)
+        for paridade, fundo in enumerate(("DBEAFE", "EFF6FF")):
+            planilha.conditional_formatting.add(
+                faixa_conv,
+                FormulaRule(
+                    formula=[f'AND(TRIM(${col_conv}2)="Não",MOD(ROW(),2)={paridade})'],
+                    font=fonte_nao_conv,
+                    fill=PatternFill(fill_type="solid", fgColor=fundo, bgColor=fundo),
+                    stopIfTrue=True,
+                ),
+            )
+
 
 def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cacheados=None):
     """Formata a aba 'Indicadores' da Palestra com fórmulas dinâmicas e cache XML."""
@@ -642,6 +657,7 @@ def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cac
         col_nome = encontrar_coluna(cabs_p, exatos=("Nome",), default="A") or "A"
         col_tempo = encontrar_coluna(cabs_p, exatos=("Tempo na Palestra",), default="D") or "D"
         col_status = encontrar_coluna(cabs_p, exatos=("Status",), default="F") or "F"
+        col_conv = encontrar_coluna(cabs_p, exatos=("Convidado",))
         col_cam = encontrar_coluna(cabs_p, exatos=("Câmera",), default="G") or "G"
         col_mic = encontrar_coluna(cabs_p, exatos=("Microfone",), default="H") or "H"
         col_maos = encontrar_coluna(cabs_p, exatos=("Mãos levantadas",), default="I") or "I"
@@ -652,16 +668,32 @@ def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cac
         r_dur_prev = mapa_linhas.get("Duração prevista")
         r_tm = mapa_linhas.get("Tempo médio de participação")
 
+        formula_conv = (
+            f'=COUNTIF(\'Participantes\'!{col_conv}:{col_conv}, "Sim")'
+            if col_conv
+            else f"=MAX(0, COUNTA('Participantes'!{col_nome}:{col_nome}) - 1)"
+        )
         formulas: List[Tuple[str, bool, str]] = [
-            ("Convidados / inscritos", True, f"=MAX(0, COUNTA('Participantes'!{col_nome}:{col_nome}) - 1)"),
+            ("Convidados / inscritos", True, formula_conv),
             ("Participantes válidos", True, f'=COUNTIF(\'Participantes\'!{col_status}:{col_status}, "Presente")'),
             ("Entradas abaixo do tempo mínimo", True, f'=COUNTIF(\'Participantes\'!{col_status}:{col_status}, "Tempo insuficiente")'),
             ("Tempo médio de participação", True, f'=IFERROR(AVERAGEIF(\'Participantes\'!{col_status}:{col_status}, "Presente", \'Participantes\'!{col_tempo}:{col_tempo}), 0)'),
             ("Total de mãos levantadas", True, f"=SUM('Participantes'!{col_maos}:{col_maos})"),
             ("Total de reações", True, f"=SUM('Participantes'!{col_reac}:{col_reac})"),
         ]
+        if col_conv:
+            formulas.append((
+                "Participantes não convidados (válidos)",
+                True,
+                f'=COUNTIFS(\'Participantes\'!{col_conv}:{col_conv}, "Não", \'Participantes\'!{col_status}:{col_status}, "Presente")',
+            ))
         if r_conv and r_val:
-            formulas.append(("Taxa de comparecimento", True, f"=IF(B{r_conv}>0, B{r_val}/B{r_conv}, 0)"))
+            formula_taxa = (
+                f'=IF(B{r_conv}>0, COUNTIFS(\'Participantes\'!{col_conv}:{col_conv}, "Sim", \'Participantes\'!{col_status}:{col_status}, "Presente")/B{r_conv}, 0)'
+                if col_conv
+                else f"=IF(B{r_conv}>0, B{r_val}/B{r_conv}, 0)"
+            )
+            formulas.append(("Taxa de comparecimento", True, formula_taxa))
         if "Informações da Palestra" in workbook.sheetnames:
             mapa_info = mapear_linhas_por_rotulo(workbook["Informações da Palestra"])
             r_dur_info = mapa_info.get("Duração Prevista")

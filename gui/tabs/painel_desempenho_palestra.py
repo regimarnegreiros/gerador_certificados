@@ -67,7 +67,7 @@ class PainelDesempenhoPalestra(QWidget):
     expandir_solicitado = Signal()
     preferencias_alteradas = Signal()
 
-    COLUNAS = [
+    COLUNAS_BASE = [
         "Nome",
         "UORG",
         "E-mail",
@@ -79,6 +79,20 @@ class PainelDesempenhoPalestra(QWidget):
         "Mãos levantadas",
         "Reações",
     ]
+    COLUNAS_COM_CONVIDADO = [
+        "Nome",
+        "UORG",
+        "E-mail",
+        "Tempo na Palestra",
+        "% da Duração",
+        "Status",
+        "Convidado",
+        "Câmera",
+        "Microfone",
+        "Mãos levantadas",
+        "Reações",
+    ]
+    COLUNAS = COLUNAS_BASE
 
     def __init__(self, permitir_expandir: bool = True, parent=None):
         super().__init__(parent)
@@ -167,9 +181,18 @@ class PainelDesempenhoPalestra(QWidget):
         self.txt_busca.textChanged.connect(self._ao_alterar_filtro)
 
         self.cmb_filtro_status = QComboBox()
-        self.cmb_filtro_status.setMinimumWidth(135)
+        self.cmb_filtro_status.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.cmb_filtro_status.setMinimumWidth(130)
+        self.cmb_filtro_origem = QComboBox()
+        self.cmb_filtro_origem.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.cmb_filtro_origem.setMinimumWidth(122)
+        self.cmb_filtro_origem.addItem("Origem: Todas", "TODOS")
+        self.cmb_filtro_origem.addItem("Convidados", "Sim")
+        self.cmb_filtro_origem.addItem("Não convidados", "Não")
+        self.cmb_filtro_origem.setVisible(False)
         self._atualizar_opcoes_filtro(tem_convidados=False)
         self.cmb_filtro_status.currentIndexChanged.connect(self._ao_alterar_filtro)
+        self.cmb_filtro_origem.currentIndexChanged.connect(self._ao_alterar_filtro)
 
         self.chk_exibir_email = QCheckBox("Exibir E-mail")
         self.chk_exibir_email.setChecked(True)
@@ -180,9 +203,10 @@ class PainelDesempenhoPalestra(QWidget):
         self.chip_insuf = self._criar_chip_legenda("● Tempo insuficiente", "#9C6500", "#FEF3C7", "#FDE68A")
         self.chip_ausente = self._criar_chip_legenda("● Ausente", "#C62828", "#FEF2F2", "#FECACA")
 
-        filtros_row.addWidget(self.txt_busca, 2)
-        filtros_row.addWidget(self.cmb_filtro_status, 1)
-        filtros_row.addWidget(self.chk_exibir_email)
+        filtros_row.addWidget(self.txt_busca, 1)
+        filtros_row.addWidget(self.cmb_filtro_status, 0)
+        filtros_row.addWidget(self.cmb_filtro_origem, 0)
+        filtros_row.addWidget(self.chk_exibir_email, 0)
         v.addLayout(filtros_row)
 
         legenda_row = QHBoxLayout()
@@ -229,6 +253,12 @@ class PainelDesempenhoPalestra(QWidget):
         idx = self.cmb_filtro_status.findData(atual)
         self.cmb_filtro_status.setCurrentIndex(idx if idx >= 0 else 0)
         self.cmb_filtro_status.blockSignals(False)
+
+        self.cmb_filtro_origem.setVisible(tem_convidados)
+        if not tem_convidados:
+            self.cmb_filtro_origem.blockSignals(True)
+            self.cmb_filtro_origem.setCurrentIndex(0)
+            self.cmb_filtro_origem.blockSignals(False)
 
     def _ao_alterar_filtro(self, *_args) -> None:
         self.renderizar()
@@ -277,16 +307,34 @@ class PainelDesempenhoPalestra(QWidget):
         validos = int(ind.get("Participantes válidos", sum(1 for p in parts if p.get("status") == "Presente")))
         insuf = int(ind.get("Entradas abaixo do tempo mínimo", sum(1 for p in parts if p.get("status") == "Tempo insuficiente")))
         ausentes = sum(1 for p in parts if p.get("status") == "Ausente")
+        nao_conv_validos = int(
+            ind.get(
+                "Participantes não convidados (válidos)",
+                sum(1 for p in parts if p.get("status") == "Presente" and p.get("convidado") == "Não"),
+            )
+        )
+        conv_validos = sum(
+            1 for p in parts if p.get("status") == "Presente" and p.get("convidado", "Sim") != "Não"
+        )
 
-        self.card_validos.definir_dados(str(validos), f"≥ {self._tempo_min_min} min de permanência", accent="ok")
+        if tem_conv and nao_conv_validos > 0:
+            sub_validos = f"{conv_validos} convidado(s) • {nao_conv_validos} via link"
+        else:
+            sub_validos = f"≥ {self._tempo_min_min} min de permanência"
+        self.card_validos.definir_dados(str(validos), sub_validos, accent="ok")
         self.card_insuf.definir_dados(str(insuf), f"entradas < {self._tempo_min_min} min", accent="warn")
 
         if tem_conv:
-            convidados = int(ind.get("Convidados / inscritos", len(parts)))
-            taxa_comp = float(ind.get("Taxa de comparecimento", (validos / convidados) if convidados > 0 else 0.0))
+            convidados = int(
+                ind.get(
+                    "Convidados / inscritos",
+                    sum(1 for p in parts if p.get("convidado", "Sim") != "Não"),
+                )
+            )
+            taxa_comp = float(ind.get("Taxa de comparecimento", (conv_validos / convidados) if convidados > 0 else 0.0))
             self.card_comp.definir_dados(
                 f"{taxa_comp * 100:.1f}%",
-                f"{validos} de {convidados} • {ausentes} ausente(s)",
+                f"{conv_validos} de {convidados} conv. • {ausentes} ausente(s)",
                 accent="info",
             )
         else:
@@ -314,21 +362,25 @@ class PainelDesempenhoPalestra(QWidget):
         return {
             "busca": self.txt_busca.text(),
             "status_filtro": self.cmb_filtro_status.currentData(),
+            "origem_filtro": self.cmb_filtro_origem.currentData(),
             "exibir_email": self.chk_exibir_email.isChecked(),
         }
 
     def aplicar_estado(self, estado: Dict[str, Any], renderizar_agora: bool = True) -> None:
         self._bloqueando_prefs = True
         try:
-            for w in (self.txt_busca, self.cmb_filtro_status, self.chk_exibir_email):
+            for w in (self.txt_busca, self.cmb_filtro_status, self.cmb_filtro_origem, self.chk_exibir_email):
                 w.blockSignals(True)
             self.txt_busca.setText(str(estado.get("busca", "")))
             alvo_status = estado.get("status_filtro", "TODOS")
             idx = self.cmb_filtro_status.findData(alvo_status)
             self.cmb_filtro_status.setCurrentIndex(idx if idx >= 0 else 0)
+            alvo_origem = estado.get("origem_filtro", "TODOS")
+            idx_orig = self.cmb_filtro_origem.findData(alvo_origem)
+            self.cmb_filtro_origem.setCurrentIndex(idx_orig if idx_orig >= 0 else 0)
             self.chk_exibir_email.setChecked(bool(estado.get("exibir_email", True)))
         finally:
-            for w in (self.txt_busca, self.cmb_filtro_status, self.chk_exibir_email):
+            for w in (self.txt_busca, self.cmb_filtro_status, self.cmb_filtro_origem, self.chk_exibir_email):
                 w.blockSignals(False)
             self._bloqueando_prefs = False
         if renderizar_agora:
@@ -342,13 +394,21 @@ class PainelDesempenhoPalestra(QWidget):
                 return False
         status_alvo = self.cmb_filtro_status.currentData()
         if status_alvo and status_alvo != "TODOS":
-            return str(p.get("status", "")) == str(status_alvo)
+            if str(p.get("status", "")) != str(status_alvo):
+                return False
+        if self._dados.get("tem_convidados"):
+            origem_alvo = self.cmb_filtro_origem.currentData()
+            if origem_alvo and origem_alvo != "TODOS":
+                if str(p.get("convidado", "")) != str(origem_alvo):
+                    return False
         return True
 
     def renderizar(self) -> None:
         todos: List[Dict[str, Any]] = self._dados.get("participantes", [])
         filtrados = [p for p in todos if self._passa_filtro(p)]
         exibir_email = self.chk_exibir_email.isChecked()
+        exibir_convidado = bool(self._dados.get("tem_convidados"))
+        colunas = self.COLUNAS_COM_CONVIDADO if exibir_convidado else self.COLUNAS_BASE
 
         if not self._tem_relatorio or not todos:
             self.lbl_contagem.setText("")
@@ -358,8 +418,8 @@ class PainelDesempenhoPalestra(QWidget):
             self.lbl_contagem.setText(f"({len(filtrados)} de {len(todos)} exibidos)")
 
         self.tabela_participantes.clear()
-        self.tabela_participantes.setColumnCount(len(self.COLUNAS))
-        self.tabela_participantes.setHorizontalHeaderLabels(self.COLUNAS)
+        self.tabela_participantes.setColumnCount(len(colunas))
+        self.tabela_participantes.setHorizontalHeaderLabels(colunas)
         self.tabela_participantes.setRowCount(0)
 
         fonte_negrito = QFont()
@@ -388,8 +448,7 @@ class PainelDesempenhoPalestra(QWidget):
             item_maos = QTableWidgetItem(str(int(p.get("maos", 0))))
             item_reac = QTableWidgetItem(str(int(p.get("reacoes", 0))))
 
-            for it in (item_tempo, item_pct, item_status, item_cam, item_mic, item_maos, item_reac):
-                it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            centrais = [item_tempo, item_pct, item_status, item_cam, item_mic, item_maos, item_reac]
 
             if status_txt == "Presente":
                 item_status.setForeground(QColor("#168821"))
@@ -411,18 +470,34 @@ class PainelDesempenhoPalestra(QWidget):
                 item_tempo,
                 item_pct,
                 item_status,
-                item_cam,
-                item_mic,
-                item_maos,
-                item_reac,
             ]
+            if exibir_convidado:
+                conv_txt = str(p.get("convidado", "") or "-")
+                item_conv = QTableWidgetItem(conv_txt)
+                centrais.append(item_conv)
+                if conv_txt == "Não":
+                    item_conv.setForeground(QColor("#155EEF"))
+                    item_conv.setBackground(QColor("#EFF6FF"))
+                    item_conv.setFont(fonte_negrito)
+                    item_conv.setToolTip("Participante acessou via link (não estava na lista de convidados)")
+                valores.append(item_conv)
+
+            for it in centrais:
+                it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            valores.extend([item_cam, item_mic, item_maos, item_reac])
             for col_idx, it in enumerate(valores):
                 self.tabela_participantes.setItem(row, col_idx, it)
 
         self.tabela_participantes.setColumnHidden(2, not exibir_email)
+        larguras_min = (
+            {0: 200, 1: 140, 2: 160, 3: 112, 4: 90, 5: 130, 6: 90, 7: 72, 8: 78, 9: 110, 10: 74}
+            if exibir_convidado
+            else {0: 205, 1: 145, 2: 165, 3: 112, 4: 90, 5: 130, 6: 72, 7: 78, 8: 110, 9: 74}
+        )
         ajustar_colunas_tabela(
             self.tabela_participantes,
-            larguras_minimas={0: 205, 1: 145, 2: 165, 3: 112, 4: 90, 5: 130, 6: 72, 7: 78, 8: 110, 9: 74},
+            larguras_minimas=larguras_min,
             larguras_maximas={0: 255, 1: 220, 2: 210},
             col_expandir=0,
             altura_linha=30,

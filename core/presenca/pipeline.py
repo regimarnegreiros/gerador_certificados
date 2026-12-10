@@ -689,10 +689,16 @@ def gerar_relatorio_palestra(
 
     validos = int((df_participantes["Status"] == "Presente").sum()) if not df_participantes.empty else 0
     insuficientes = int((df_participantes["Status"] == "Tempo insuficiente").sum()) if not df_participantes.empty else 0
+    nao_conv_validos = (
+        int(((df_participantes["Convidado"] == "Não") & (df_participantes["Status"] == "Presente")).sum())
+        if tem_convidados and not df_participantes.empty and "Convidado" in df_participantes.columns
+        else 0
+    )
+    detalhe_via_link = f" ({nao_conv_validos} via link)" if nao_conv_validos > 0 else ""
     _emitir_log(
         on_log,
         "sucesso",
-        f"Relatório da palestra gerado! Participantes válidos: {validos} | Tempo insuficiente: {insuficientes}",
+        f"Relatório da palestra gerado! Participantes válidos: {validos}{detalhe_via_link} | Tempo insuficiente: {insuficientes}",
     )
 
     return {
@@ -764,6 +770,8 @@ def carregar_relatorio_palestra(caminho_relatorio: Path) -> Dict[str, Any]:
             if rows_p:
                 cab = [str(c or "").strip() for c in rows_p[0]]
                 idx_map = {nome: i for i, nome in enumerate(cab)}
+                if "Convidado" in idx_map:
+                    tem_convidados = True
 
                 def _get(r, col_nome, padrao=None):
                     i = idx_map.get(col_nome)
@@ -784,6 +792,7 @@ def carregar_relatorio_palestra(caminho_relatorio: Path) -> Dict[str, Any]:
                     status = str(_get(row, "Status", "") or "").strip()
                     if status == "Ausente":
                         tem_convidados = True
+                    convidado_txt = str(_get(row, "Convidado", "") or "").strip()
                     participantes.append({
                         "nome": nome,
                         "uorg": str(_get(row, "UORG", "") or "").strip(),
@@ -792,6 +801,7 @@ def carregar_relatorio_palestra(caminho_relatorio: Path) -> Dict[str, Any]:
                         "tempo_seg": tempo_seg,
                         "pct_duracao": pct_dur,
                         "status": status,
+                        "convidado": convidado_txt,
                         "camera": str(_get(row, "Câmera", "Não") or "Não").strip(),
                         "microfone": str(_get(row, "Microfone", "Não") or "Não").strip(),
                         "maos": int(_get(row, "Mãos levantadas", 0) or 0),

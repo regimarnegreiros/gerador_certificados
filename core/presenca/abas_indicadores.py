@@ -495,7 +495,6 @@ def _calcular_metricas_palestra(
     duracao_prevista_horas: float,
     duracao_realizada_seg: int,
 ) -> Dict[str, Any]:
-    total_convidados = len(df_participantes) if tem_convidados else 0
     validos_df = df_participantes[df_participantes["Status"] == "Presente"] if not df_participantes.empty else df_participantes
     insuf_df = df_participantes[df_participantes["Status"] == "Tempo insuficiente"] if not df_participantes.empty else df_participantes
     ausentes_df = df_participantes[df_participantes["Status"] == "Ausente"] if not df_participantes.empty else df_participantes
@@ -504,7 +503,20 @@ def _calcular_metricas_palestra(
     entradas_insuficientes = len(insuf_df)
     ausentes = len(ausentes_df)
 
-    taxa_comparecimento = (participantes_validos / total_convidados) if (tem_convidados and total_convidados > 0) else 0.0
+    if tem_convidados and "Convidado" in df_participantes.columns and not df_participantes.empty:
+        convidados_df = df_participantes[df_participantes["Convidado"] == "Sim"]
+        nao_conv_df = df_participantes[df_participantes["Convidado"] == "Não"]
+        total_convidados = len(convidados_df)
+        convidados_validos = int((convidados_df["Status"] == "Presente").sum())
+        nao_convidados_validos = int((nao_conv_df["Status"] == "Presente").sum())
+        nao_convidados_total = len(nao_conv_df)
+    else:
+        total_convidados = len(df_participantes) if tem_convidados else 0
+        convidados_validos = participantes_validos if tem_convidados else 0
+        nao_convidados_validos = 0
+        nao_convidados_total = 0
+
+    taxa_comparecimento = (convidados_validos / total_convidados) if (tem_convidados and total_convidados > 0) else 0.0
 
     duracao_prevista_seg = int(round(max(0.0, float(duracao_prevista_horas or 0.0)) * 3600.0))
     if not validos_df.empty and "Tempo na Palestra" in validos_df.columns:
@@ -533,6 +545,9 @@ def _calcular_metricas_palestra(
     return {
         "tem_convidados": tem_convidados,
         "convidados": total_convidados,
+        "convidados_validos": convidados_validos,
+        "nao_convidados_validos": nao_convidados_validos,
+        "nao_convidados_total": nao_convidados_total,
         "participantes_validos": participantes_validos,
         "entradas_insuficientes": entradas_insuficientes,
         "ausentes": ausentes,
@@ -566,6 +581,8 @@ def criar_aba_indicadores_palestra(
     if tem_convidados:
         linhas.append({"Indicador": "Convidados / inscritos", "Resultado": m["convidados"]})
     linhas.append({"Indicador": "Participantes válidos", "Resultado": m["participantes_validos"]})
+    if tem_convidados:
+        linhas.append({"Indicador": "Participantes não convidados (válidos)", "Resultado": m["nao_convidados_validos"]})
     linhas.append({"Indicador": "Entradas abaixo do tempo mínimo", "Resultado": m["entradas_insuficientes"]})
     if tem_convidados:
         linhas.append({"Indicador": "Taxa de comparecimento", "Resultado": m["taxa_comparecimento"]})
@@ -710,7 +727,7 @@ def criar_aba_informacoes_palestra(
         {
             "Item": "Lista de Convidados",
             "Configuração": conv_txt,
-            "Observação": "Define se houve cruzamento com inscritos ou apuração aberta pelo Teams.",
+            "Observação": "Define se houve cruzamento com inscritos (mantendo quem acessou via link) ou apuração aberta pelo Teams.",
         },
         {
             "Item": "Lista de Servidores",

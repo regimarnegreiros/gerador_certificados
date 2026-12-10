@@ -253,7 +253,7 @@ class TabArquivosWidget(QWidget):
             )
             self.drop_convidados.definir_configuracao(
                 titulo="Lista de Convidados / Inscritos (.csv) — Opcional",
-                dica="Opcional: cruza inscritos com presentes e lista ausentes",
+                dica="Opcional: lista ausentes e mantém quem acessou via link",
                 multiplos=False,
             )
             self.drop_presencas.definir_configuracao(

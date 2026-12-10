@@ -31,10 +31,12 @@ class TestPalestrasGui(GuiTestCase):
             "Compromisso: Levantar as mãos\tEnvolvimento: Reação - Curtir\n"
             f"Alice Silva\t{data_us}, 2:00:00 PM\t{data_us}, 3:50:00 PM\t1h 50m 0s\talice@anm.gov.br\t1\t2\t1\t3\n"
             f"Bruno Externo\t{data_us}, 2:05:00 PM\t{data_us}, 2:15:00 PM\t10m 0s\tbruno@externo.org\t0\t0\t0\t1\n"
+            f"Daniela Link\t{data_us}, 2:08:00 PM\t{data_us}, 3:23:00 PM\t1h 15m 0s\tdaniela@externo.org\t1\t0\t0\t2\n"
             "3. Atividades em Reunião\n"
             "Nome\tHorário de entrada\tHorário de saída\tDuração\tEmail\n"
             f"Alice Silva\t{data_us}, 2:00:00 PM\t{data_us}, 3:50:00 PM\t1h 50m 0s\talice@anm.gov.br\n"
-            f"Bruno Externo\t{data_us}, 2:05:00 PM\t{data_us}, 2:15:00 PM\t10m 0s\tbruno@externo.org\n",
+            f"Bruno Externo\t{data_us}, 2:05:00 PM\t{data_us}, 2:15:00 PM\t10m 0s\tbruno@externo.org\n"
+            f"Daniela Link\t{data_us}, 2:08:00 PM\t{data_us}, 3:23:00 PM\t1h 15m 0s\tdaniela@externo.org\n",
             encoding="utf-16",
         )
         return caminho
@@ -112,11 +114,12 @@ class TestPalestrasGui(GuiTestCase):
             self._aguardar_worker(janela)
 
         painel = janela.tab_relatorio.painel_palestra
-        self.assertEqual(painel.card_validos.lbl_valor.text(), "1")
+        self.assertEqual(painel.card_validos.lbl_valor.text(), "2")
         self.assertEqual(painel.card_insuf.lbl_valor.text(), "1")
         self.assertEqual(painel.card_comp.lbl_valor.text(), "Aberta")
-        self.assertEqual(painel.tabela_participantes.rowCount(), 2)
+        self.assertEqual(painel.tabela_participantes.rowCount(), 3)
         self.assertEqual(painel.tabela_participantes.columnCount(), 10)
+        self.assertTrue(painel.cmb_filtro_origem.isHidden())
         self.assertIn("Câmera: 100.0%", painel.lbl_eng_camera.text())
 
         # Filtro por status
@@ -142,7 +145,6 @@ class TestPalestrasGui(GuiTestCase):
         arq_conv.write_text(
             "Relatório\nData\nNome\n"
             "ALICE SILVA <alice@anm.gov.br>\n"
-            "BRUNO EXTERNO <bruno@externo.org>\n"
             "CARLA AUSENTE <carla@anm.gov.br>\n",
             encoding="utf-8",
         )
@@ -150,14 +152,31 @@ class TestPalestrasGui(GuiTestCase):
         self.assertFalse(janela.tab_relatorio.banner_desatualizado.isHidden())
         self.assertEqual(janela.lbl_curso_status_badge.text(), "Relatório desatualizado")
 
-        # Regerar relatório atualiza KPI de comparecimento e limpa aviso
+        # Regerar relatório mantém convidados (Alice, Carla) E quem entrou via link (Bruno, Daniela)
         with patch.object(QMessageBox, "warning", side_effect=lambda _p, t, m: self.fail(f"WARN: {t}: {m}")), \
              patch.object(QMessageBox, "critical", side_effect=lambda _p, t, m: self.fail(f"CRIT: {t}: {m}")):
             janela.tab_relatorio.acao_gerar_relatorio()
             self._aguardar_worker(janela)
         self.assertTrue(janela.tab_relatorio.banner_desatualizado.isHidden())
-        self.assertEqual(painel.card_comp.lbl_valor.text(), "33.3%")
-        self.assertEqual(painel.tabela_participantes.rowCount(), 3)
+        self.assertEqual(painel.card_validos.lbl_valor.text(), "2")
+        self.assertIn("1 convidado(s)", painel.card_validos.lbl_sub.text())
+        self.assertIn("1 via link", painel.card_validos.lbl_sub.text())
+        self.assertEqual(painel.card_comp.lbl_valor.text(), "50.0%")
+        self.assertEqual(painel.tabela_participantes.rowCount(), 4)
+        self.assertEqual(painel.tabela_participantes.columnCount(), 11)
+        self.assertEqual(painel.tabela_participantes.horizontalHeaderItem(6).text(), "Convidado")
+        self.assertFalse(painel.cmb_filtro_origem.isHidden())
+        self.assertIn("Convidados: 2", janela.tab_relatorio.lbl_resumo.text())
+        self.assertIn("Não convidados: 2", janela.tab_relatorio.lbl_resumo.text())
+
+        # Filtro de origem exibe somente quem acessou via link
+        idx_nao_conv = painel.cmb_filtro_origem.findData("Não")
+        painel.cmb_filtro_origem.setCurrentIndex(idx_nao_conv)
+        QApplication.processEvents()
+        self.assertEqual(painel.tabela_participantes.rowCount(), 2)
+        nomes_link = {painel.tabela_participantes.item(r, 0).text() for r in range(2)}
+        self.assertEqual(nomes_link, {"BRUNO EXTERNO", "DANIELA LINK"})
+        painel.cmb_filtro_origem.setCurrentIndex(0)
 
         # 7. Criar um Curso restaura 5 abas e drop_modelo na sidebar
         id_curso = janela.acao_novo_curso("Curso Completo")

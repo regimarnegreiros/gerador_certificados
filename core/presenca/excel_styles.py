@@ -86,6 +86,7 @@ def alinhar_colunas(planilha):
                     "Tempo na Palestra",
                     "% da Duração",
                     "Status",
+                    "Convidado",
                     "Participantes válidos",
                     "% do Total",
                 )

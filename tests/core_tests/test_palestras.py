@@ -220,7 +220,9 @@ class TestPalestrasCore(TempDirTestCase):
         # Verifica fórmulas na aba Indicadores e Custos
         ws_ind_f = wb_f["Indicadores"]
         formulas_ind = {ws_ind_f.cell(r, 1).value: ws_ind_f.cell(r, 2).value for r in range(2, ws_ind_f.max_row + 1)}
+        self.assertTrue(str(formulas_ind["Convidados / inscritos"]).startswith("=COUNTIF("))
         self.assertTrue(str(formulas_ind["Participantes válidos"]).startswith("=COUNTIF("))
+        self.assertTrue(str(formulas_ind["Participantes não convidados (válidos)"]).startswith("=COUNTIFS("))
         self.assertTrue(str(formulas_ind["Taxa de comparecimento"]).startswith("=IF("))
         self.assertTrue(str(formulas_ind["Taxa média de retenção"]).startswith("=IF("))
 
@@ -236,6 +238,7 @@ class TestPalestrasCore(TempDirTestCase):
         ind = dados["indicadores"]
         self.assertEqual(ind["Convidados / inscritos"], 4)
         self.assertEqual(ind["Participantes válidos"], 2)
+        self.assertEqual(ind["Participantes não convidados (válidos)"], 0)
         self.assertEqual(ind["Entradas abaixo do tempo mínimo"], 1)
         self.assertAlmostEqual(ind["Taxa de comparecimento"], 0.5, places=4)
         self.assertAlmostEqual(ind["Participações com Câmera"], 0.5, places=4)
@@ -246,8 +249,10 @@ class TestPalestrasCore(TempDirTestCase):
         por_nome = {p["nome"]: p for p in dados["participantes"]}
         self.assertNotIn("PALESTRANTE OFICIAL", por_nome)
         self.assertEqual(por_nome["ALICE SILVA"]["status"], "Presente")
+        self.assertEqual(por_nome["ALICE SILVA"]["convidado"], "Sim")
         self.assertEqual(por_nome["ALICE SILVA"]["uorg"], "SGP")
         self.assertEqual(por_nome["CONVIDADO EXTERNO"]["status"], "Presente")
+        self.assertEqual(por_nome["CONVIDADO EXTERNO"]["convidado"], "Sim")
         self.assertEqual(por_nome["CONVIDADO EXTERNO"]["uorg"], UORG_EXTERNO)
         self.assertEqual(por_nome["VISITANTE RAPIDO"]["status"], "Tempo insuficiente")
         self.assertEqual(por_nome["AUSENTE CONVIDADO"]["status"], "Ausente")
@@ -256,6 +261,116 @@ class TestPalestrasCore(TempDirTestCase):
         self.assertEqual(uorgs["SGP"], 1)
         self.assertEqual(uorgs[UORG_EXTERNO], 1)
         self.assertNotIn("DITEC", uorgs)  # Visitante Rápido ficou com Tempo insuficiente
+
+    def test_relatorio_palestra_inclui_nao_convidados_via_link(self):
+        raiz = self.temp_dir / "raiz_link"
+        staging = self.temp_dir / "staging_link"
+        staging.mkdir()
+
+        arq_serv = staging / "servidores.xlsx"
+        pd.DataFrame({
+            "NOME SERVIDOR": ["ALICE SILVA", "SERVIDOR LINK", "CURIOSO LINK"],
+            "UORG": ["SGP", "DITEC", "CGTI"],
+            "EMAIL": ["alice@anm.gov.br", "servidor.link@anm.gov.br", "curioso@anm.gov.br"],
+        }).to_excel(arq_serv, index=False)
+
+        arq_conv = staging / "convidados.csv"
+        arq_conv.write_text(
+            "Relatório\nData\nNome\n"
+            "ALICE SILVA <alice@anm.gov.br>\n"
+            "AUSENTE CONVIDADO <ausente@anm.gov.br>\n"
+            "PALESTRANTE OFICIAL <palestrante@anm.gov.br>\n",
+            encoding="utf-8",
+        )
+
+        arq_csv = staging / "palestra_link.csv"
+        arq_csv.write_text(
+            "1. Resumo\n"
+            "Hora de início\t9/15/26, 2:00:00 PM\n"
+            "Hora de término\t9/15/26, 4:00:00 PM\n"
+            "Duração da reunião\t2h 0m 0s\n"
+            "Tempo médio de participação\t1h 30m 0s\n"
+            "2. Participantes\n"
+            "Nome\tPrimeira entrada\tÚltima saída\tDuração da Reunião\tEmail\t"
+            "Compromisso: Câmera Ligada\tCompromisso: Desativar Mudo\t"
+            "Compromisso: Levantar as mãos\tEnvolvimento: Reação - Curtir\n"
+            "Alice Silva\t9/15/26, 2:00:00 PM\t9/15/26, 3:50:00 PM\t1h 50m 0s\talice@anm.gov.br\t1\t1\t1\t2\n"
+            "Servidor Link\t9/15/26, 2:05:00 PM\t9/15/26, 3:45:00 PM\t1h 40m 0s\tservidor.link@anm.gov.br\t1\t0\t2\t3\n"
+            "Externo Link\t9/15/26, 2:10:00 PM\t9/15/26, 3:30:00 PM\t1h 20m 0s\texterno.link@parceiro.org\t0\t1\t0\t1\n"
+            "Curioso Link\t9/15/26, 2:12:00 PM\t9/15/26, 2:22:00 PM\t10m 0s\tcurioso@anm.gov.br\t0\t0\t0\t1\n"
+            "Palestrante Oficial\t9/15/26, 1:55:00 PM\t9/15/26, 4:05:00 PM\t2h 10m 0s\tpalestrante@anm.gov.br\t1\t5\t0\t0\n"
+            "3. Atividades em Reunião\n"
+            "Nome\tHorário de entrada\tHorário de saída\tDuração\tEmail\n"
+            "Alice Silva\t9/15/26, 2:00:00 PM\t9/15/26, 3:50:00 PM\t1h 50m 0s\talice@anm.gov.br\n"
+            "Servidor Link\t9/15/26, 2:05:00 PM\t9/15/26, 3:45:00 PM\t1h 40m 0s\tservidor.link@anm.gov.br\n"
+            "Externo Link\t9/15/26, 2:10:00 PM\t9/15/26, 3:30:00 PM\t1h 20m 0s\texterno.link@parceiro.org\n"
+            "Curioso Link\t9/15/26, 2:12:00 PM\t9/15/26, 2:22:00 PM\t10m 0s\tcurioso@anm.gov.br\n"
+            "Palestrante Oficial\t9/15/26, 1:55:00 PM\t9/15/26, 4:05:00 PM\t2h 10m 0s\tpalestrante@anm.gov.br\n",
+            encoding="utf-16",
+        )
+
+        pasta_p, cfg_p = criar_palestra("Palestra Link Compartilhado", raiz=raiz)
+        importar_convidados(pasta_p, arq_conv)
+        cfg_p = importar_listas_presenca(pasta_p, [arq_csv])
+        cfg_p.custo_total_em_reais = 1200.0
+        cfg_p.tempo_minimo_presenca_minutos = 30
+        cfg_p.ignorar_emails = ["palestrante@anm.gov.br"]
+        salvar_curso_json(pasta_p / "curso.json", cfg_p)
+
+        cfg_val = validar_curso_config(cfg_p)
+        saida_xlsx = pasta_p / "saida" / "relatorio_presencas" / "Relatório de Palestra - Palestra Link Compartilhado.xlsx"
+        res = gerar_relatorio_palestra(
+            arquivo_presenca=pasta_p / "entrada" / "presencas" / "palestra_link.csv",
+            caminho_saida_excel=saida_xlsx,
+            duracao_prevista_horas=cfg_val["CARGA_HORARIA"],
+            tempo_comparecimento_minutos=cfg_val["TEMPO_MINIMO_PRESENCA_MINUTOS"],
+            caminho_servidores=arq_serv,
+            caminho_convocados=pasta_p / "entrada" / "convidados" / "convidados.csv",
+            config=cfg_val,
+        )
+
+        dados = carregar_relatorio_palestra(res["caminho_saida"])
+        self.assertTrue(dados["tem_convidados"])
+        self.assertEqual(len(dados["participantes"]), 5)
+
+        por_nome = {p["nome"]: p for p in dados["participantes"]}
+        self.assertNotIn("PALESTRANTE OFICIAL", por_nome)
+        self.assertEqual(por_nome["ALICE SILVA"]["convidado"], "Sim")
+        self.assertEqual(por_nome["ALICE SILVA"]["status"], "Presente")
+        self.assertEqual(por_nome["AUSENTE CONVIDADO"]["convidado"], "Sim")
+        self.assertEqual(por_nome["AUSENTE CONVIDADO"]["status"], "Ausente")
+        self.assertEqual(por_nome["SERVIDOR LINK"]["convidado"], "Não")
+        self.assertEqual(por_nome["SERVIDOR LINK"]["status"], "Presente")
+        self.assertEqual(por_nome["SERVIDOR LINK"]["uorg"], "DITEC")
+        self.assertEqual(por_nome["EXTERNO LINK"]["convidado"], "Não")
+        self.assertEqual(por_nome["EXTERNO LINK"]["status"], "Presente")
+        self.assertEqual(por_nome["EXTERNO LINK"]["uorg"], UORG_EXTERNO)
+        self.assertEqual(por_nome["CURIOSO LINK"]["convidado"], "Não")
+        self.assertEqual(por_nome["CURIOSO LINK"]["status"], "Tempo insuficiente")
+
+        ind = dados["indicadores"]
+        self.assertEqual(ind["Convidados / inscritos"], 2)
+        self.assertEqual(ind["Participantes válidos"], 3)
+        self.assertEqual(ind["Participantes não convidados (válidos)"], 2)
+        self.assertEqual(ind["Entradas abaixo do tempo mínimo"], 1)
+        # Taxa de comparecimento considera apenas convidados (1 de 2 = 50%), sem passar de 100%
+        self.assertAlmostEqual(ind["Taxa de comparecimento"], 0.5, places=4)
+        self.assertEqual(ind["Total de mãos levantadas"], 3)
+        self.assertEqual(ind["Total de reações"], 7)
+
+        uorgs = {u["uorg"]: u for u in dados["por_uorg"]}
+        self.assertEqual(set(uorgs.keys()), {"SGP", "DITEC", UORG_EXTERNO})
+        self.assertEqual(sum(u["validos"] for u in dados["por_uorg"]), 3)
+        self.assertAlmostEqual(sum(u["pct_total"] for u in dados["por_uorg"]), 1.0, places=4)
+
+        wb_c = openpyxl.load_workbook(res["caminho_saida"], data_only=True)
+        ws_cust = wb_c["Custos"]
+        custos_vals = {ws_cust.cell(r, 1).value: ws_cust.cell(r, 2).value for r in range(2, ws_cust.max_row + 1)}
+        wb_c.close()
+        self.assertEqual(custos_vals["Convidados / inscritos"], 2)
+        self.assertEqual(custos_vals["Participantes válidos"], 3)
+        self.assertAlmostEqual(float(custos_vals["Custo por convidado"]), 600.0, places=2)
+        self.assertAlmostEqual(float(custos_vals["Custo por participante válido"]), 400.0, places=2)
 
     def test_relatorio_palestra_aberta_sem_convidados_sem_servidores_e_sem_custos(self):
         staging = self.temp_dir / "staging_aberta"
