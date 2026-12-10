@@ -582,8 +582,8 @@ def formatar_aba_participantes_palestra(planilha, estilos, workbook=None, mapa_c
     - Aplica destaque visual condicional por Status ('Presente', 'Tempo insuficiente', 'Ausente')
     """
     cabs = listar_cabecalhos(planilha)
-    col_tempo = encontrar_coluna(cabs, exatos=("Tempo na Palestra",))
-    col_pct = encontrar_coluna(cabs, exatos=("% da Duração",))
+    col_tempo = encontrar_coluna(cabs, exatos=("Tempo", "Tempo na Palestra"))
+    col_pct = encontrar_coluna(cabs, exatos=("% Duração", "% da Duração"))
     col_status = encontrar_coluna(cabs, exatos=("Status",))
     col_conv = encontrar_coluna(cabs, exatos=("Convidado",))
 
@@ -655,12 +655,12 @@ def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cac
         ws_part = workbook["Participantes"]
         cabs_p = listar_cabecalhos(ws_part)
         col_nome = encontrar_coluna(cabs_p, exatos=("Nome",), default="A") or "A"
-        col_tempo = encontrar_coluna(cabs_p, exatos=("Tempo na Palestra",), default="D") or "D"
+        col_tempo = encontrar_coluna(cabs_p, exatos=("Tempo", "Tempo na Palestra"), default="D") or "D"
         col_status = encontrar_coluna(cabs_p, exatos=("Status",), default="F") or "F"
         col_conv = encontrar_coluna(cabs_p, exatos=("Convidado",))
         col_cam = encontrar_coluna(cabs_p, exatos=("Câmera",), default="G") or "G"
         col_mic = encontrar_coluna(cabs_p, exatos=("Microfone",), default="H") or "H"
-        col_maos = encontrar_coluna(cabs_p, exatos=("Mãos levantadas",), default="I") or "I"
+        col_maos = encontrar_coluna(cabs_p, exatos=("Mãos", "Mãos levantadas"), default="I") or "I"
         col_reac = encontrar_coluna(cabs_p, exatos=("Reações",), default="J") or "J"
 
         r_conv = mapa_linhas.get("Convidados / inscritos")

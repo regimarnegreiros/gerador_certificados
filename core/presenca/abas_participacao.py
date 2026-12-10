@@ -368,8 +368,8 @@ def criar_aba_participantes_palestra(
 ) -> pd.DataFrame:
     """
     Constrói a aba 'Participantes' do relatório de Palestra com presença e engajamento:
-    Nome, UORG, E-mail, Tempo na Palestra, % da Duração, Status, (Convidado quando há
-    lista de convidados), Câmera, Microfone, Mãos levantadas e Reações.
+    Nome, UORG, E-mail, Tempo, % Duração, Status, (Convidado quando há lista de
+    convidados), Câmera, Microfone, Mãos e Reações.
 
     Quando há lista de convidados, inclui tanto os convidados (presentes ou ausentes)
     quanto participantes não convidados que ingressaram na reunião via link.
@@ -379,13 +379,13 @@ def criar_aba_participantes_palestra(
         "Nome",
         "UORG",
         "E-mail",
-        "Tempo na Palestra",
-        "% da Duração",
+        "Tempo",
+        "% Duração",
         "Status",
     ]
     if tem_conv:
         colunas.append("Convidado")
-    colunas.extend(["Câmera", "Microfone", "Mãos levantadas", "Reações"])
+    colunas.extend(["Câmera", "Microfone", "Mãos", "Reações"])
 
     uorg_por_nome, uorg_por_email = _construir_mapas_uorg_servidores(servidores)
     mapas_int = _indexar_participantes_por_email_e_nome(df_interacoes)
@@ -445,8 +445,8 @@ def criar_aba_participantes_palestra(
             "Nome": nome_exib,
             "UORG": _resolver_uorg(nome_exib, email_exib),
             "E-mail": email_exib,
-            "Tempo na Palestra": tempo_seg / 86400.0,
-            "% da Duração": pct_dur,
+            "Tempo": tempo_seg / 86400.0,
+            "% Duração": pct_dur,
             "Status": status,
         }
         if eh_convidado is not None:
@@ -454,7 +454,7 @@ def criar_aba_participantes_palestra(
         linha.update({
             "Câmera": cam_txt,
             "Microfone": mic_txt,
-            "Mãos levantadas": maos,
+            "Mãos": maos,
             "Reações": reacoes,
         })
         return linha

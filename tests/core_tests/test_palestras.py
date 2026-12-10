@@ -218,27 +218,28 @@ class TestPalestrasCore(TempDirTestCase):
             ["Participantes", "Indicadores", "Participação por UORG", "Custos", "Informações da Palestra"],
         )
 
-        # Verifica larguras compactas sem corte de texto e cabeçalho com wrap_text na aba Participantes
+        # Verifica larguras compactas sem quebra de linha no cabeçalho e sem corte de texto na aba Participantes
         ws_part_f = wb_f["Participantes"]
         widths_part = {}
         for col_idx in range(1, ws_part_f.max_column + 1):
             cel_cab = ws_part_f.cell(row=1, column=col_idx)
-            self.assertTrue(cel_cab.alignment.wrap_text)
+            self.assertFalse(bool(cel_cab.alignment.wrap_text))
             cab_txt = str(cel_cab.value)
             letra = openpyxl.utils.get_column_letter(col_idx)
             w = float(ws_part_f.column_dimensions[letra].width)
             widths_part[cab_txt] = w
+            self.assertGreaterEqual(w, len(cab_txt) + 3.0)
             if cab_txt in ("Nome", "UORG", "E-mail", "Status", "Convidado"):
                 maior_val = max(
                     len(str(ws_part_f.cell(row=r, column=col_idx).value or ""))
                     for r in range(2, ws_part_f.max_row + 1)
                 )
                 self.assertGreater(w, maior_val)
-        self.assertLessEqual(widths_part["Tempo na Palestra"], 11.0)
-        self.assertLessEqual(widths_part["% da Duração"], 10.5)
-        self.assertLessEqual(widths_part["Câmera"], 10.0)
-        self.assertLessEqual(widths_part["Reações"], 10.0)
-        self.assertLessEqual(widths_part["Mãos levantadas"], 13.0)
+        self.assertLessEqual(widths_part["Tempo"], 11.0)
+        self.assertLessEqual(widths_part["% Duração"], 12.5)
+        self.assertLessEqual(widths_part["Câmera"], 9.5)
+        self.assertLessEqual(widths_part["Reações"], 10.5)
+        self.assertLessEqual(widths_part["Mãos"], 8.0)
 
         # Verifica fórmulas na aba Indicadores e Custos
         ws_ind_f = wb_f["Indicadores"]

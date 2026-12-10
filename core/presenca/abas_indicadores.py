@@ -520,10 +520,11 @@ def _calcular_metricas_palestra(
     taxa_comparecimento = (participantes_totais / total_pessoas) if (tem_convidados and total_pessoas > 0) else 0.0
 
     duracao_prevista_seg = int(round(max(0.0, float(duracao_prevista_horas or 0.0)) * 3600.0))
-    if not validos_df.empty and "Tempo na Palestra" in validos_df.columns:
+    col_tempo_df = next((c for c in ("Tempo", "Tempo na Palestra") if c in validos_df.columns), None)
+    if not validos_df.empty and col_tempo_df:
         tempos_validos_seg = [
             int(round(float(v) * 86400.0)) if isinstance(v, (int, float)) else tempo_em_segundos(v)
-            for v in validos_df["Tempo na Palestra"]
+            for v in validos_df[col_tempo_df]
         ]
         tempo_medio_seg = int(round(sum(tempos_validos_seg) / len(tempos_validos_seg))) if tempos_validos_seg else 0
     else:
@@ -540,8 +541,9 @@ def _calcular_metricas_palestra(
         pct_camera = 0.0
         pct_microfone = 0.0
 
-    total_maos = int(df_participantes["Mãos levantadas"].sum()) if not df_participantes.empty else 0
-    total_reacoes = int(df_participantes["Reações"].sum()) if not df_participantes.empty else 0
+    col_maos_df = next((c for c in ("Mãos", "Mãos levantadas") if c in df_participantes.columns), None)
+    total_maos = int(df_participantes[col_maos_df].sum()) if (not df_participantes.empty and col_maos_df) else 0
+    total_reacoes = int(df_participantes["Reações"].sum()) if (not df_participantes.empty and "Reações" in df_participantes.columns) else 0
 
     return {
         "tem_convidados": tem_convidados,

@@ -71,25 +71,25 @@ class PainelDesempenhoPalestra(QWidget):
         "Nome",
         "UORG",
         "E-mail",
-        "Tempo na Palestra",
-        "% da Duração",
+        "Tempo",
+        "% Duração",
         "Status",
         "Câmera",
         "Microfone",
-        "Mãos levantadas",
+        "Mãos",
         "Reações",
     ]
     COLUNAS_COM_CONVIDADO = [
         "Nome",
         "UORG",
         "E-mail",
-        "Tempo na Palestra",
-        "% da Duração",
+        "Tempo",
+        "% Duração",
         "Status",
         "Convidado",
         "Câmera",
         "Microfone",
-        "Mãos levantadas",
+        "Mãos",
         "Reações",
     ]
     COLUNAS = COLUNAS_BASE
@@ -499,9 +499,9 @@ class PainelDesempenhoPalestra(QWidget):
 
         self.tabela_participantes.setColumnHidden(2, not exibir_email)
         larguras_min = (
-            {0: 200, 1: 140, 2: 160, 3: 112, 4: 90, 5: 130, 6: 90, 7: 72, 8: 78, 9: 110, 10: 74}
+            {0: 190, 1: 120, 2: 155, 3: 88, 4: 88, 5: 125, 6: 90, 7: 72, 8: 82, 9: 68, 10: 74}
             if exibir_convidado
-            else {0: 205, 1: 145, 2: 165, 3: 112, 4: 90, 5: 130, 6: 72, 7: 78, 8: 110, 9: 74}
+            else {0: 195, 1: 125, 2: 160, 3: 88, 4: 88, 5: 125, 6: 72, 7: 82, 8: 68, 9: 74}
         )
         ajustar_colunas_tabela(
             self.tabela_participantes,

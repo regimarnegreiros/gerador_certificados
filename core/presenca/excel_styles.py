@@ -69,6 +69,7 @@ def alinhar_colunas(planilha):
                     "Microfone",
                     "Presenças com microfone",
                     "Mãos levantadas",
+                    "Mãos",
                     "Total Reações",
                     "Quantidade de reações",
                     "ID",
@@ -84,7 +85,9 @@ def alinhar_colunas(planilha):
                     "Levantou a mão",
                     "Reações",
                     "CH Total",
+                    "Tempo",
                     "Tempo na Palestra",
+                    "% Duração",
                     "% da Duração",
                     "Status",
                     "Convidado",
@@ -97,11 +100,11 @@ def alinhar_colunas(planilha):
                 or nome_col.startswith("Apto")
             ):
                 celula.alignment = Alignment(horizontal="center", vertical="center")
-                if nome_col == "% da Duração":
+                if nome_col in ("% Duração", "% da Duração"):
                     celula.number_format = "0.0%"
                 elif nome_col == "% do Total":
                     celula.number_format = "0.0%"
-                elif nome_col == "Tempo na Palestra":
+                elif nome_col in ("Tempo", "Tempo na Palestra"):
                     celula.number_format = "hh:mm:ss"
             elif nome_col == "% da CH Total":
                 celula.alignment = Alignment(horizontal="center", vertical="center")
@@ -285,12 +288,12 @@ def ajustar_largura_colunas(planilha):
 
 def ajustar_larguras_participantes_palestra(planilha) -> None:
     """
-    Compacta horizontalmente a aba 'Participantes' da Palestra:
-    - Permite quebra de linha nos cabeçalhos com altura confortável na linha 1
-    - Calcula a menor largura segura baseada no conteúdo exibido (sem cortar dados)
+    Compacta horizontalmente a aba 'Participantes' da Palestra mantendo
+    todos os títulos do cabeçalho em uma única linha (sem quebra de linha)
+    e sem cortar informações das células.
     """
-    planilha.row_dimensions[1].height = 30
-    alinh_cab = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    planilha.row_dimensions[1].height = 24
+    alinh_cab = Alignment(horizontal="center", vertical="center", wrap_text=False)
 
     for col_idx in range(1, planilha.max_column + 1):
         cel_cab = planilha.cell(row=1, column=col_idx)
@@ -298,10 +301,9 @@ def ajustar_larguras_participantes_palestra(planilha) -> None:
         cab = str(cel_cab.value or "").strip()
         letra = get_column_letter(col_idx)
 
-        maior_palavra_cab = max((len(p) for p in cab.split()), default=len(cab))
-        if cab == "Tempo na Palestra":
+        if cab in ("Tempo", "Tempo na Palestra"):
             maior_dado = 8  # formato "00:00:00"
-        elif cab == "% da Duração":
+        elif cab in ("% Duração", "% da Duração"):
             maior_dado = 6  # formato "100.0%"
         else:
             maior_dado = max(
@@ -309,7 +311,7 @@ def ajustar_larguras_participantes_palestra(planilha) -> None:
                 default=0,
             )
 
-        largura = min(max(maior_palavra_cab, maior_dado) + 2.5, 55.0)
+        largura = min(max(len(cab) + 3.0, maior_dado + 2.5), 55.0)
         planilha.column_dimensions[letra].width = max(largura, 7.5)
 
 

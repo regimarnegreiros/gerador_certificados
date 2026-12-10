@@ -777,16 +777,24 @@ def carregar_relatorio_palestra(caminho_relatorio: Path) -> Dict[str, Any]:
                     i = idx_map.get(col_nome)
                     return r[i] if (i is not None and i < len(r)) else padrao
 
+                def _get_any(r, col_nomes, padrao=None):
+                    for col_nome in col_nomes:
+                        i = idx_map.get(col_nome)
+                        if i is not None and i < len(r):
+                            return r[i]
+                    return padrao
+
                 for row in rows_p[1:]:
                     nome = str(_get(row, "Nome", "") or "").strip()
                     if not nome:
                         continue
-                    tempo_seg = _celula_tempo_para_segundos(_get(row, "Tempo na Palestra", 0))
-                    tempo_fmt = _formatar_duracao_celula_matriz(_get(row, "Tempo na Palestra", 0))
+                    tempo_raw = _get_any(row, ("Tempo", "Tempo na Palestra"), 0)
+                    tempo_seg = _celula_tempo_para_segundos(tempo_raw)
+                    tempo_fmt = _formatar_duracao_celula_matriz(tempo_raw)
                     if len(tempo_fmt) == 7:
                         tempo_fmt = "0" + tempo_fmt
                     try:
-                        pct_dur = float(_get(row, "% da Duração", 0.0) or 0.0)
+                        pct_dur = float(_get_any(row, ("% Duração", "% da Duração"), 0.0) or 0.0)
                     except (TypeError, ValueError):
                         pct_dur = 0.0
                     status = str(_get(row, "Status", "") or "").strip()
@@ -804,7 +812,7 @@ def carregar_relatorio_palestra(caminho_relatorio: Path) -> Dict[str, Any]:
                         "convidado": convidado_txt,
                         "camera": str(_get(row, "Câmera", "Não") or "Não").strip(),
                         "microfone": str(_get(row, "Microfone", "Não") or "Não").strip(),
-                        "maos": int(_get(row, "Mãos levantadas", 0) or 0),
+                        "maos": int(_get_any(row, ("Mãos", "Mãos levantadas"), 0) or 0),
                         "reacoes": int(_get(row, "Reações", 0) or 0),
                     })
 
