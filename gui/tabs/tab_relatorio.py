@@ -312,7 +312,12 @@ class TabRelatorioWidget(QWidget):
 
         ind = self._dados_palestra.get("indicadores", {})
         parts = self._dados_palestra.get("participantes", [])
-        validos = sum(1 for p in parts if p.get("status") == "Presente")
+        totais = int(
+            ind.get(
+                "Participantes totais",
+                ind.get("Participantes válidos", sum(1 for p in parts if p.get("status") == "Presente")),
+            )
+        )
         insuf = sum(1 for p in parts if p.get("status") == "Tempo insuficiente")
         ausentes = sum(1 for p in parts if p.get("status") == "Ausente")
         if self._dados_palestra.get("tem_convidados"):
@@ -322,19 +327,26 @@ class TabRelatorioWidget(QWidget):
                     sum(1 for p in parts if p.get("convidado", "Sim") != "Não"),
                 )
             )
-            nao_conv_qtd = sum(1 for p in parts if p.get("convidado") == "Não")
-            partes_resumo = [f"Convidados: {convidados_qtd}"]
+            nao_conv_qtd = int(
+                ind.get(
+                    "Participantes não convidados",
+                    sum(1 for p in parts if p.get("status") == "Presente" and p.get("convidado") == "Não"),
+                )
+            )
+            partes_resumo = [
+                f"Convidados: {convidados_qtd}",
+                f"Participantes totais: {totais}",
+            ]
             if nao_conv_qtd > 0:
-                partes_resumo.append(f"Não convidados: {nao_conv_qtd}")
+                partes_resumo.append(f"Participantes não convidados: {nao_conv_qtd}")
             partes_resumo.extend([
-                f"Válidos: {validos}",
                 f"Tempo insuficiente: {insuf}",
                 f"Ausentes: {ausentes}",
             ])
             resumo_cont = "  |  ".join(partes_resumo)
         else:
             resumo_cont = (
-                f"Participantes na reunião: {len(parts)}  |  Válidos: {validos}  |  "
+                f"Participantes na reunião: {len(parts)}  |  Participantes totais: {totais}  |  "
                 f"Tempo insuficiente: {insuf}"
             )
         self.lbl_resumo.setText(f"Arquivo: {self._caminho_relatorio.name}  |  {resumo_cont}{aviso_desat}")

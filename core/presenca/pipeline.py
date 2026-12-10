@@ -687,18 +687,18 @@ def gerar_relatorio_palestra(
         df_informacoes=df_informacoes,
     )
 
-    validos = int((df_participantes["Status"] == "Presente").sum()) if not df_participantes.empty else 0
+    totais = int((df_participantes["Status"] == "Presente").sum()) if not df_participantes.empty else 0
     insuficientes = int((df_participantes["Status"] == "Tempo insuficiente").sum()) if not df_participantes.empty else 0
-    nao_conv_validos = (
+    nao_conv = (
         int(((df_participantes["Convidado"] == "Não") & (df_participantes["Status"] == "Presente")).sum())
         if tem_convidados and not df_participantes.empty and "Convidado" in df_participantes.columns
         else 0
     )
-    detalhe_via_link = f" ({nao_conv_validos} via link)" if nao_conv_validos > 0 else ""
+    detalhe_nao_conv = f" ({nao_conv} não convidado(s))" if nao_conv > 0 else ""
     _emitir_log(
         on_log,
         "sucesso",
-        f"Relatório da palestra gerado! Participantes válidos: {validos}{detalhe_via_link} | Tempo insuficiente: {insuficientes}",
+        f"Relatório da palestra gerado! Participantes totais: {totais}{detalhe_nao_conv} | Tempo insuficiente: {insuficientes}",
     )
 
     return {

@@ -664,18 +664,19 @@ def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cac
         col_reac = encontrar_coluna(cabs_p, exatos=("Reações",), default="J") or "J"
 
         r_conv = mapa_linhas.get("Convidados / inscritos")
-        r_val = mapa_linhas.get("Participantes válidos")
+        r_tot = mapa_linhas.get("Participantes totais") or mapa_linhas.get("Participantes válidos")
         r_dur_prev = mapa_linhas.get("Duração prevista")
         r_tm = mapa_linhas.get("Tempo médio de participação")
 
+        denom_uniao = f"MAX(0, COUNTA('Participantes'!{col_nome}:{col_nome}) - 1)"
         formula_conv = (
             f'=COUNTIF(\'Participantes\'!{col_conv}:{col_conv}, "Sim")'
             if col_conv
-            else f"=MAX(0, COUNTA('Participantes'!{col_nome}:{col_nome}) - 1)"
+            else f"={denom_uniao}"
         )
         formulas: List[Tuple[str, bool, str]] = [
             ("Convidados / inscritos", True, formula_conv),
-            ("Participantes válidos", True, f'=COUNTIF(\'Participantes\'!{col_status}:{col_status}, "Presente")'),
+            ("Participantes totais", True, f'=COUNTIF(\'Participantes\'!{col_status}:{col_status}, "Presente")'),
             ("Entradas abaixo do tempo mínimo", True, f'=COUNTIF(\'Participantes\'!{col_status}:{col_status}, "Tempo insuficiente")'),
             ("Tempo médio de participação", True, f'=IFERROR(AVERAGEIF(\'Participantes\'!{col_status}:{col_status}, "Presente", \'Participantes\'!{col_tempo}:{col_tempo}), 0)'),
             ("Total de mãos levantadas", True, f"=SUM('Participantes'!{col_maos}:{col_maos})"),
@@ -683,16 +684,12 @@ def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cac
         ]
         if col_conv:
             formulas.append((
-                "Participantes não convidados (válidos)",
+                "Participantes não convidados",
                 True,
                 f'=COUNTIFS(\'Participantes\'!{col_conv}:{col_conv}, "Não", \'Participantes\'!{col_status}:{col_status}, "Presente")',
             ))
-        if r_conv and r_val:
-            formula_taxa = (
-                f'=IF(B{r_conv}>0, COUNTIFS(\'Participantes\'!{col_conv}:{col_conv}, "Sim", \'Participantes\'!{col_status}:{col_status}, "Presente")/B{r_conv}, 0)'
-                if col_conv
-                else f"=IF(B{r_conv}>0, B{r_val}/B{r_conv}, 0)"
-            )
+        if r_tot and "Taxa de comparecimento" in mapa_linhas:
+            formula_taxa = f"=IF({denom_uniao}>0, B{r_tot}/{denom_uniao}, 0)"
             formulas.append(("Taxa de comparecimento", True, formula_taxa))
         if "Informações da Palestra" in workbook.sheetnames:
             mapa_info = mapear_linhas_por_rotulo(workbook["Informações da Palestra"])
@@ -701,9 +698,9 @@ def formatar_aba_indicadores_palestra(planilha, estilos, workbook=None, mapa_cac
                 formulas.append(("Duração prevista", True, f"='Informações da Palestra'!$B${r_dur_info}/24"))
         if r_dur_prev and r_tm:
             formulas.append(("Taxa média de retenção", True, f"=IF(B{r_dur_prev}>0, B{r_tm}/B{r_dur_prev}, 0)"))
-        if r_val:
-            formulas.append(("Participações com Câmera", True, f'=IF(B{r_val}>0, COUNTIFS(\'Participantes\'!{col_status}:{col_status}, "Presente", \'Participantes\'!{col_cam}:{col_cam}, "Sim")/B{r_val}, 0)'))
-            formulas.append(("Participações com Microfone", True, f'=IF(B{r_val}>0, COUNTIFS(\'Participantes\'!{col_status}:{col_status}, "Presente", \'Participantes\'!{col_mic}:{col_mic}, "Sim")/B{r_val}, 0)'))
+        if r_tot:
+            formulas.append(("Participações com Câmera", True, f'=IF(B{r_tot}>0, COUNTIFS(\'Participantes\'!{col_status}:{col_status}, "Presente", \'Participantes\'!{col_cam}:{col_cam}, "Sim")/B{r_tot}, 0)'))
+            formulas.append(("Participações com Microfone", True, f'=IF(B{r_tot}>0, COUNTIFS(\'Participantes\'!{col_status}:{col_status}, "Presente", \'Participantes\'!{col_mic}:{col_mic}, "Sim")/B{r_tot}, 0)'))
 
         for rotulo, condicao, formula in formulas:
             if condicao and rotulo in mapa_linhas:
@@ -736,15 +733,16 @@ def formatar_aba_uorg_palestra(planilha, estilos, workbook=None, mapa_cacheados=
 
     cabs = listar_cabecalhos(planilha)
     col_uorg_dest = encontrar_coluna(cabs, exatos=("UORG",), default="A") or "A"
-    col_qtd = encontrar_coluna(cabs, exatos=("Participantes válidos",), default="B") or "B"
+    col_qtd = encontrar_coluna(cabs, exatos=("Participantes totais", "Participantes válidos"), default="B") or "B"
     col_pct = encontrar_coluna(cabs, exatos=("% do Total",), default="C") or "C"
 
-    r_val_ind = None
+    r_tot_ind = None
     col_uorg_p = "B"
     col_status_p = "F"
     if workbook is not None:
         if "Indicadores" in workbook.sheetnames:
-            r_val_ind = mapear_linhas_por_rotulo(workbook["Indicadores"]).get("Participantes válidos")
+            mapa_ind_uorg = mapear_linhas_por_rotulo(workbook["Indicadores"])
+            r_tot_ind = mapa_ind_uorg.get("Participantes totais") or mapa_ind_uorg.get("Participantes válidos")
         if "Participantes" in workbook.sheetnames:
             cabs_p = listar_cabecalhos(workbook["Participantes"])
             col_uorg_p = encontrar_coluna(cabs_p, exatos=("UORG",), default="B") or "B"
@@ -768,11 +766,11 @@ def formatar_aba_uorg_palestra(planilha, estilos, workbook=None, mapa_cacheados=
                 number_format="0",
                 centralizar=True,
             )
-            if r_val_ind:
+            if r_tot_ind:
                 atribuir_formula_com_cache(
                     planilha,
                     planilha[f"{col_pct}{num_linha}"],
-                    f"=IF(Indicadores!$B${r_val_ind}>0, {col_qtd}{num_linha}/Indicadores!$B${r_val_ind}, 0)",
+                    f"=IF(Indicadores!$B${r_tot_ind}>0, {col_qtd}{num_linha}/Indicadores!$B${r_tot_ind}, 0)",
                     mapa_cacheados,
                     number_format="0.0%",
                     centralizar=True,
@@ -788,7 +786,7 @@ def formatar_aba_custos_palestra(planilha, estilos, workbook=None, mapa_cacheado
         mapa_ind = mapear_linhas_por_rotulo(workbook["Indicadores"])
         for rotulo in (
             "Convidados / inscritos",
-            "Participantes válidos",
+            "Participantes totais",
             "Duração prevista",
             "Duração realizada",
             "Tempo médio de participação",
@@ -802,14 +800,15 @@ def formatar_aba_custos_palestra(planilha, estilos, workbook=None, mapa_cacheado
                 )
 
     r_conv = mapa_linhas.get("Convidados / inscritos")
-    r_val = mapa_linhas.get("Participantes válidos", 2)
+    r_tot = mapa_linhas.get("Participantes totais") or mapa_linhas.get("Participantes válidos", 2)
     r_custo = mapa_linhas.get("Custo total", 3)
     r_dur_prev = mapa_linhas.get("Duração prevista", 4)
     r_dur_real = mapa_linhas.get("Duração realizada", 5)
     r_tm = mapa_linhas.get("Tempo médio de participação", 6)
 
     formulas_custos: Dict[str, str] = {
-        "Custo por participante válido": f"=IF(B{r_val}>0, B{r_custo}/B{r_val}, 0)",
+        "Custo por participante": f"=IF(B{r_tot}>0, B{r_custo}/B{r_tot}, 0)",
+        "Custo por participante válido": f"=IF(B{r_tot}>0, B{r_custo}/B{r_tot}, 0)",
         "Custo por hora prevista": f"=IF(B{r_dur_prev}*24>0, B{r_custo}/(B{r_dur_prev}*24), 0)",
         "Custo por hora realizada": f"=IF(B{r_dur_real}*24>0, B{r_custo}/(B{r_dur_real}*24), IF(B{r_dur_prev}*24>0, B{r_custo}/(B{r_dur_prev}*24), 0))",
         "Custo por hora de participação média": f"=IF(B{r_tm}*24>0, B{r_custo}/(B{r_tm}*24), 0)",

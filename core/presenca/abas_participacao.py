@@ -549,9 +549,9 @@ def criar_aba_participantes_palestra(
 def criar_aba_uorg_palestra(df_participantes: pd.DataFrame) -> pd.DataFrame:
     """
     Constrói o ranking da aba 'Participação por UORG' considerando apenas
-    participantes válidos (Status == 'Presente').
+    participantes presentes dentro do tempo mínimo (Status == 'Presente').
     """
-    colunas = ["UORG", "Participantes válidos", "% do Total"]
+    colunas = ["UORG", "Participantes totais", "% do Total"]
     if df_participantes is None or df_participantes.empty or "Status" not in df_participantes.columns:
         return pd.DataFrame(columns=colunas)
 
@@ -563,12 +563,12 @@ def criar_aba_uorg_palestra(df_participantes: pd.DataFrame) -> pd.DataFrame:
     contagem = (
         validos.groupby("UORG", dropna=False)
         .size()
-        .reset_index(name="Participantes válidos")
+        .reset_index(name="Participantes totais")
     )
     contagem["UORG"] = contagem["UORG"].fillna(UORG_EXTERNO).replace("", UORG_EXTERNO)
-    contagem["% do Total"] = contagem["Participantes válidos"] / float(total_validos)
+    contagem["% do Total"] = contagem["Participantes totais"] / float(total_validos)
     contagem = contagem.sort_values(
-        by=["Participantes válidos", "UORG"],
+        by=["Participantes totais", "UORG"],
         ascending=[False, True],
     ).reset_index(drop=True)
     return contagem[colunas]

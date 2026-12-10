@@ -221,14 +221,15 @@ class TestPalestrasCore(TempDirTestCase):
         ws_ind_f = wb_f["Indicadores"]
         formulas_ind = {ws_ind_f.cell(r, 1).value: ws_ind_f.cell(r, 2).value for r in range(2, ws_ind_f.max_row + 1)}
         self.assertTrue(str(formulas_ind["Convidados / inscritos"]).startswith("=COUNTIF("))
-        self.assertTrue(str(formulas_ind["Participantes válidos"]).startswith("=COUNTIF("))
-        self.assertTrue(str(formulas_ind["Participantes não convidados (válidos)"]).startswith("=COUNTIFS("))
+        self.assertTrue(str(formulas_ind["Participantes totais"]).startswith("=COUNTIF("))
+        self.assertTrue(str(formulas_ind["Participantes não convidados"]).startswith("=COUNTIFS("))
         self.assertTrue(str(formulas_ind["Taxa de comparecimento"]).startswith("=IF("))
+        self.assertIn("COUNTA('Participantes'!", str(formulas_ind["Taxa de comparecimento"]))
         self.assertTrue(str(formulas_ind["Taxa média de retenção"]).startswith("=IF("))
 
         ws_cust_f = wb_f["Custos"]
         formulas_cust = {ws_cust_f.cell(r, 1).value: ws_cust_f.cell(r, 2).value for r in range(2, ws_cust_f.max_row + 1)}
-        self.assertTrue(str(formulas_cust["Custo por participante válido"]).startswith("=IF("))
+        self.assertTrue(str(formulas_cust["Custo por participante"]).startswith("=IF("))
         self.assertNotIn("Custo por certificado", formulas_cust)
         wb_f.close()
 
@@ -237,8 +238,8 @@ class TestPalestrasCore(TempDirTestCase):
         self.assertTrue(dados["tem_convidados"])
         ind = dados["indicadores"]
         self.assertEqual(ind["Convidados / inscritos"], 4)
-        self.assertEqual(ind["Participantes válidos"], 2)
-        self.assertEqual(ind["Participantes não convidados (válidos)"], 0)
+        self.assertEqual(ind["Participantes totais"], 2)
+        self.assertEqual(ind["Participantes não convidados"], 0)
         self.assertEqual(ind["Entradas abaixo do tempo mínimo"], 1)
         self.assertAlmostEqual(ind["Taxa de comparecimento"], 0.5, places=4)
         self.assertAlmostEqual(ind["Participações com Câmera"], 0.5, places=4)
@@ -350,11 +351,11 @@ class TestPalestrasCore(TempDirTestCase):
 
         ind = dados["indicadores"]
         self.assertEqual(ind["Convidados / inscritos"], 2)
-        self.assertEqual(ind["Participantes válidos"], 3)
-        self.assertEqual(ind["Participantes não convidados (válidos)"], 2)
+        self.assertEqual(ind["Participantes totais"], 3)
+        self.assertEqual(ind["Participantes não convidados"], 2)
         self.assertEqual(ind["Entradas abaixo do tempo mínimo"], 1)
-        # Taxa de comparecimento considera apenas convidados (1 de 2 = 50%), sem passar de 100%
-        self.assertAlmostEqual(ind["Taxa de comparecimento"], 0.5, places=4)
+        # Taxa de comparecimento considera o total de pessoas da união (3 presentes / 5 pessoas = 60%)
+        self.assertAlmostEqual(ind["Taxa de comparecimento"], 0.6, places=4)
         self.assertEqual(ind["Total de mãos levantadas"], 3)
         self.assertEqual(ind["Total de reações"], 7)
 
@@ -368,9 +369,9 @@ class TestPalestrasCore(TempDirTestCase):
         custos_vals = {ws_cust.cell(r, 1).value: ws_cust.cell(r, 2).value for r in range(2, ws_cust.max_row + 1)}
         wb_c.close()
         self.assertEqual(custos_vals["Convidados / inscritos"], 2)
-        self.assertEqual(custos_vals["Participantes válidos"], 3)
+        self.assertEqual(custos_vals["Participantes totais"], 3)
         self.assertAlmostEqual(float(custos_vals["Custo por convidado"]), 600.0, places=2)
-        self.assertAlmostEqual(float(custos_vals["Custo por participante válido"]), 400.0, places=2)
+        self.assertAlmostEqual(float(custos_vals["Custo por participante"]), 400.0, places=2)
 
     def test_relatorio_palestra_aberta_sem_convidados_sem_servidores_e_sem_custos(self):
         staging = self.temp_dir / "staging_aberta"
@@ -410,7 +411,7 @@ class TestPalestrasCore(TempDirTestCase):
         self.assertFalse(dados["tem_convidados"])
         self.assertNotIn("Convidados / inscritos", dados["indicadores"])
         self.assertNotIn("Taxa de comparecimento", dados["indicadores"])
-        self.assertEqual(dados["indicadores"]["Participantes válidos"], 2)
+        self.assertEqual(dados["indicadores"]["Participantes totais"], 2)
         self.assertEqual(dados["indicadores"]["Entradas abaixo do tempo mínimo"], 1)
         self.assertEqual(len(dados["participantes"]), 3)
         self.assertTrue(all(p["uorg"] == UORG_EXTERNO for p in dados["participantes"]))

@@ -499,24 +499,25 @@ def _calcular_metricas_palestra(
     insuf_df = df_participantes[df_participantes["Status"] == "Tempo insuficiente"] if not df_participantes.empty else df_participantes
     ausentes_df = df_participantes[df_participantes["Status"] == "Ausente"] if not df_participantes.empty else df_participantes
 
-    participantes_validos = len(validos_df)
+    participantes_totais = len(validos_df)
     entradas_insuficientes = len(insuf_df)
     ausentes = len(ausentes_df)
+    total_pessoas = len(df_participantes)
 
     if tem_convidados and "Convidado" in df_participantes.columns and not df_participantes.empty:
         convidados_df = df_participantes[df_participantes["Convidado"] == "Sim"]
         nao_conv_df = df_participantes[df_participantes["Convidado"] == "Não"]
         total_convidados = len(convidados_df)
-        convidados_validos = int((convidados_df["Status"] == "Presente").sum())
-        nao_convidados_validos = int((nao_conv_df["Status"] == "Presente").sum())
+        convidados_presentes = int((convidados_df["Status"] == "Presente").sum())
+        nao_convidados = int((nao_conv_df["Status"] == "Presente").sum())
         nao_convidados_total = len(nao_conv_df)
     else:
         total_convidados = len(df_participantes) if tem_convidados else 0
-        convidados_validos = participantes_validos if tem_convidados else 0
-        nao_convidados_validos = 0
+        convidados_presentes = participantes_totais if tem_convidados else 0
+        nao_convidados = 0
         nao_convidados_total = 0
 
-    taxa_comparecimento = (convidados_validos / total_convidados) if (tem_convidados and total_convidados > 0) else 0.0
+    taxa_comparecimento = (participantes_totais / total_pessoas) if (tem_convidados and total_pessoas > 0) else 0.0
 
     duracao_prevista_seg = int(round(max(0.0, float(duracao_prevista_horas or 0.0)) * 3600.0))
     if not validos_df.empty and "Tempo na Palestra" in validos_df.columns:
@@ -530,11 +531,11 @@ def _calcular_metricas_palestra(
 
     taxa_retencao = (tempo_medio_seg / duracao_prevista_seg) if duracao_prevista_seg > 0 else 0.0
 
-    if participantes_validos > 0:
+    if participantes_totais > 0:
         cam_sim = int((validos_df["Câmera"] == "Sim").sum())
         mic_sim = int((validos_df["Microfone"] == "Sim").sum())
-        pct_camera = cam_sim / participantes_validos
-        pct_microfone = mic_sim / participantes_validos
+        pct_camera = cam_sim / participantes_totais
+        pct_microfone = mic_sim / participantes_totais
     else:
         pct_camera = 0.0
         pct_microfone = 0.0
@@ -545,10 +546,13 @@ def _calcular_metricas_palestra(
     return {
         "tem_convidados": tem_convidados,
         "convidados": total_convidados,
-        "convidados_validos": convidados_validos,
-        "nao_convidados_validos": nao_convidados_validos,
+        "total_pessoas": total_pessoas,
+        "convidados_validos": convidados_presentes,
+        "nao_convidados_validos": nao_convidados,
+        "nao_convidados": nao_convidados,
         "nao_convidados_total": nao_convidados_total,
-        "participantes_validos": participantes_validos,
+        "participantes_totais": participantes_totais,
+        "participantes_validos": participantes_totais,
         "entradas_insuficientes": entradas_insuficientes,
         "ausentes": ausentes,
         "taxa_comparecimento": taxa_comparecimento,
@@ -580,9 +584,9 @@ def criar_aba_indicadores_palestra(
     linhas: List[Dict[str, Any]] = []
     if tem_convidados:
         linhas.append({"Indicador": "Convidados / inscritos", "Resultado": m["convidados"]})
-    linhas.append({"Indicador": "Participantes válidos", "Resultado": m["participantes_validos"]})
+    linhas.append({"Indicador": "Participantes totais", "Resultado": m["participantes_totais"]})
     if tem_convidados:
-        linhas.append({"Indicador": "Participantes não convidados (válidos)", "Resultado": m["nao_convidados_validos"]})
+        linhas.append({"Indicador": "Participantes não convidados", "Resultado": m["nao_convidados"]})
     linhas.append({"Indicador": "Entradas abaixo do tempo mínimo", "Resultado": m["entradas_insuficientes"]})
     if tem_convidados:
         linhas.append({"Indicador": "Taxa de comparecimento", "Resultado": m["taxa_comparecimento"]})
@@ -620,13 +624,13 @@ def criar_aba_custos_palestra(
     )
 
     convidados = m["convidados"]
-    validos = m["participantes_validos"]
+    totais = m["participantes_totais"]
     horas_previstas = float(duracao_prevista_horas or 0.0)
     horas_realizadas = m["duracao_realizada_seg"] / 3600.0
     horas_media = m["tempo_medio_seg"] / 3600.0
 
     custo_por_convidado = (custo_total / convidados) if (tem_convidados and convidados > 0) else 0.0
-    custo_por_valido = (custo_total / validos) if validos > 0 else 0.0
+    custo_por_participante = (custo_total / totais) if totais > 0 else 0.0
     custo_por_hora_prev = (custo_total / horas_previstas) if horas_previstas > 0 else 0.0
     if horas_realizadas > 0:
         custo_por_hora_real = custo_total / horas_realizadas
@@ -638,7 +642,7 @@ def criar_aba_custos_palestra(
     if tem_convidados:
         linhas.append({"Item": "Convidados / inscritos", "Valor": convidados})
     linhas.extend([
-        {"Item": "Participantes válidos", "Valor": validos},
+        {"Item": "Participantes totais", "Valor": totais},
         {"Item": "Custo total", "Valor": custo_total},
         {"Item": "Duração prevista", "Valor": m["duracao_prevista_seg"] / 86400.0},
         {"Item": "Duração realizada", "Valor": m["duracao_realizada_seg"] / 86400.0},
@@ -647,7 +651,7 @@ def criar_aba_custos_palestra(
     if tem_convidados:
         linhas.append({"Item": "Custo por convidado", "Valor": custo_por_convidado})
     linhas.extend([
-        {"Item": "Custo por participante válido", "Valor": custo_por_valido},
+        {"Item": "Custo por participante", "Valor": custo_por_participante},
         {"Item": "Custo por hora prevista", "Valor": custo_por_hora_prev},
         {"Item": "Custo por hora realizada", "Valor": custo_por_hora_real},
         {"Item": "Custo por hora de participação média", "Valor": custo_por_hora_media},

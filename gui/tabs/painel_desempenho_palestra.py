@@ -116,7 +116,7 @@ class PainelDesempenhoPalestra(QWidget):
         # 1. Linha de 4 cards KPI
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(8)
-        self.card_validos = _CardKpiPalestra("Participantes válidos", accent="ok")
+        self.card_validos = _CardKpiPalestra("Participantes totais", accent="ok")
         self.card_insuf = _CardKpiPalestra("Abaixo do tempo mínimo", accent="warn")
         self.card_comp = _CardKpiPalestra("Comparecimento", accent="info")
         self.card_retencao = _CardKpiPalestra("Retenção média", accent="info")
@@ -304,37 +304,45 @@ class PainelDesempenhoPalestra(QWidget):
         parts = self._dados.get("participantes", [])
         tem_conv = bool(self._dados.get("tem_convidados"))
 
-        validos = int(ind.get("Participantes válidos", sum(1 for p in parts if p.get("status") == "Presente")))
-        insuf = int(ind.get("Entradas abaixo do tempo mínimo", sum(1 for p in parts if p.get("status") == "Tempo insuficiente")))
-        ausentes = sum(1 for p in parts if p.get("status") == "Ausente")
-        nao_conv_validos = int(
+        totais = int(
             ind.get(
-                "Participantes não convidados (válidos)",
-                sum(1 for p in parts if p.get("status") == "Presente" and p.get("convidado") == "Não"),
+                "Participantes totais",
+                ind.get("Participantes válidos", sum(1 for p in parts if p.get("status") == "Presente")),
             )
         )
-        conv_validos = sum(
+        insuf = int(ind.get("Entradas abaixo do tempo mínimo", sum(1 for p in parts if p.get("status") == "Tempo insuficiente")))
+        ausentes = sum(1 for p in parts if p.get("status") == "Ausente")
+        nao_conv = int(
+            ind.get(
+                "Participantes não convidados",
+                ind.get(
+                    "Participantes não convidados (válidos)",
+                    sum(1 for p in parts if p.get("status") == "Presente" and p.get("convidado") == "Não"),
+                ),
+            )
+        )
+        conv_presentes = sum(
             1 for p in parts if p.get("status") == "Presente" and p.get("convidado", "Sim") != "Não"
         )
 
-        if tem_conv and nao_conv_validos > 0:
-            sub_validos = f"{conv_validos} convidado(s) • {nao_conv_validos} via link"
+        if tem_conv and nao_conv > 0:
+            sub_totais = f"{conv_presentes} conv. • {nao_conv} não conv."
         else:
-            sub_validos = f"≥ {self._tempo_min_min} min de permanência"
-        self.card_validos.definir_dados(str(validos), sub_validos, accent="ok")
+            sub_totais = f"≥ {self._tempo_min_min} min de permanência"
+        self.card_validos.definir_dados(str(totais), sub_totais, accent="ok")
         self.card_insuf.definir_dados(str(insuf), f"entradas < {self._tempo_min_min} min", accent="warn")
 
         if tem_conv:
-            convidados = int(
+            total_pessoas = len(parts)
+            taxa_comp = float(
                 ind.get(
-                    "Convidados / inscritos",
-                    sum(1 for p in parts if p.get("convidado", "Sim") != "Não"),
+                    "Taxa de comparecimento",
+                    (totais / total_pessoas) if total_pessoas > 0 else 0.0,
                 )
             )
-            taxa_comp = float(ind.get("Taxa de comparecimento", (conv_validos / convidados) if convidados > 0 else 0.0))
             self.card_comp.definir_dados(
                 f"{taxa_comp * 100:.1f}%",
-                f"{conv_validos} de {convidados} conv. • {ausentes} ausente(s)",
+                f"{totais} de {total_pessoas} pessoas • {ausentes} ausente(s)",
                 accent="info",
             )
         else:
