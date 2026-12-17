@@ -7,7 +7,7 @@ Aplicativo desktop em Python/PySide6 para gerenciamento de capacitações da **A
 ## Principais Recursos
 
 - **Interface Desktop Unificada (5 etapas):**
-  1. **Arquivos e Horários:** importação por arrastar-e-soltar (*drag-and-drop*) da lista de convidados e das listas de presença do Teams, com ordenação cronológica automática e edição de horário por encontro.
+  1. **Arquivos e Horários** permite importar as listas de convidados e de presença do Teams por arrastar e soltar. A tabela ordena os encontros por data e mostra a **Duração do intervalo** entre o início e o fim de cada encontro. Ajuste os horários em `HH:MM:SS` por encontro ou em lote. Para recuperar um horário da Seção 1 (Resumo), apague o valor na tabela e confirme com Enter ou Tab. Esses ajustes preservam a carga horária da Aba 2.
   2. **Dados e E-mail:** pré-preenchimento automático da carga horária (soma do *Tempo médio de participação* da Seção `1. Resumo`), datas de início/término/emissão, percentuais mínimos, lista de e-mails ignorados e editor do texto de e-mail com pré-visualização.
   3. **Relatório e Justificativas:** geração assíncrona da planilha Excel completa e matriz interativa para abonar ausências (*Justificado*) diretamente pela interface com recálculo automático.
   4. **Certificados:** conferência final de participantes aptos e geração em lote de PDFs individuais e arquivo único consolidado (`.pptx`/`.pptm` e `.pdf`) via PowerPoint COM.

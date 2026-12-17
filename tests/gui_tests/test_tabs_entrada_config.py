@@ -12,12 +12,110 @@ from tests.gui_tests._gui_fixtures import GuiTestCase
 import unittest
 
 from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from gui.main_window import MainWindow
 
 
 class TestTabsEntradaConfig(GuiTestCase):
+
+    def test_duracao_do_intervalo_edicao_e_restauracao_por_encontro(self):
+        from core.cursos_repo import obter_curso
+
+        raiz = self.temp_dir / "dados"
+        janela = MainWindow(raiz_dados=raiz)
+        self.addCleanup(janela.close)
+        id_curso = janela.acao_novo_curso("Curso com segundos")
+        aba = janela.tab_arquivos
+        tabela = aba.tabela_encontros
+        for dia, segundos in [(10, 30), (11, 45)]:
+            csv = self.temp_dir / f"dia_{dia}.csv"
+            csv.write_text(
+                "1. Resumo\n"
+                f"Hora de início\t8/{dia}/26, 7:45:12 AM\n"
+                f"Hora de término\t8/{dia}/26, 12:15:{segundos} PM\n"
+                "Tempo médio de participação\t3h 0m 0s\n2. Participantes\n",
+                encoding="utf-16",
+            )
+            aba._ao_importar_presencas([str(csv)])
+
+        self.assertEqual(tabela.horizontalHeaderItem(3).text(), "Duração do intervalo")
+        self.assertFalse(tabela.item(0, 3).flags() & Qt.ItemFlag.ItemIsEditable)
+        self.assertEqual(tabela.item(0, 3).text(), "04:30:18")
+        self.assertEqual(janela.tab_config.spin_carga_horaria.value(), 6)
+        janela.tab_config.spin_carga_horaria.setValue(8)
+        self.assertTrue(janela.tab_config.salvar_configuracoes())
+
+        QTest.keyClicks(aba.txt_todos_ini.line_edit, "08:00:00")
+        QTest.keyClicks(aba.txt_todos_fim.line_edit, "120005")
+        aba.btn_aplicar_todos.click()
+        for linha in range(2):
+            self.assertEqual(tabela.item(linha, 3).text(), "04:00:05")
+
+        inicio = tabela.cellWidget(0, 4)
+        fim = tabela.cellWidget(0, 5)
+        janela.show()
+        inicio.line_edit.setFocus()
+        self.app.processEvents()
+        inicio.line_edit.selectAll()
+        QTest.keyClicks(inicio.line_edit, "080012")
+        QTest.keyClick(inicio.line_edit, Qt.Key.Key_Tab)
+        self.assertEqual(tabela.item(0, 4).text(), "08:00:12")
+        self.assertEqual(tabela.item(0, 3).text(), "03:59:53")
+        self.assertEqual(fim.text(), "12:00:05")
+
+        fim.line_edit.selectAll()
+        QTest.keyClick(fim.line_edit, Qt.Key.Key_Delete)
+        QTest.keyClick(fim.line_edit, Qt.Key.Key_Return)
+        self.assertEqual(fim.text(), "12:15:30")
+        self.assertEqual(inicio.text(), "08:00:12")
+        self.assertEqual(tabela.item(0, 3).text(), "04:15:18")
+
+        inicio.clear()
+        inicio.editingFinished.emit()
+        self.assertEqual(inicio.text(), "07:45:12")
+        self.assertEqual(tabela.item(0, 3).text(), "04:30:18")
+        inicio.btn_subir.click()
+        self.assertEqual(inicio.text(), "08:00:12")
+        self.assertEqual(tabela.item(0, 3).text(), "04:15:18")
+        self.assertEqual(tabela.item(1, 3).text(), "04:00:05")
+
+        pasta, cfg = obter_curso(id_curso, raiz=raiz)
+        self.assertEqual(cfg.carga_horaria, 8)
+        self.assertEqual(janela.tab_config.spin_carga_horaria.value(), 8)
+        aba.carregar_curso(pasta, cfg)
+        self.assertEqual(tabela.cellWidget(0, 5).text(), "12:15:30")
+        self.assertEqual(tabela.item(0, 3).text(), "04:15:18")
+        self.assertEqual(tabela.cellWidget(1, 5).text(), "12:00:05")
+
+    def test_restauracao_impossivel_mantem_intervalo_e_avisa(self):
+        from core.cursos_repo import obter_curso
+
+        raiz = self.temp_dir / "dados"
+        janela = MainWindow(raiz_dados=raiz)
+        self.addCleanup(janela.close)
+        id_curso = janela.acao_novo_curso("Resumo incompleto")
+        aba = janela.tab_arquivos
+        csv = self.temp_dir / "lista.csv"
+        csv.write_text("1. Resumo\nHora de início\t8/10/26, 2:00:05 PM\n2. Participantes\n", encoding="utf-16")
+        aba._ao_importar_presencas([str(csv)])
+        tabela = aba.tabela_encontros
+        self.assertEqual(tabela.item(0, 3).text(), "-")
+        tabela.item(0, 4).setText("08:00")
+        tabela.item(0, 5).setText("12:00")
+        avisos = []
+        aba.log_solicitado.connect(lambda nivel, texto: avisos.append(nivel))
+        # O início original é posterior ao fim configurado e o CSV não informa o fim.
+        for coluna in (4, 5):
+            tabela.item(0, coluna).setText("")
+            self.assertEqual(tabela.cellWidget(0, 4).text(), "08:00:00")
+            self.assertEqual(tabela.cellWidget(0, 5).text(), "12:00:00")
+            self.assertEqual(tabela.item(0, 3).text(), "04:00:00")
+        self.assertEqual(avisos, ["aviso", "aviso"])
+        _, cfg = obter_curso(id_curso, raiz=raiz)
+        self.assertEqual(cfg.encontros[0].horario_inicio, "08:00:00")
+        self.assertEqual(cfg.encontros[0].horario_fim, "12:00:00")
 
     def test_importacao_avisa_repetidas_e_conta_apenas_listas_novas(self):
         janela = MainWindow(raiz_dados=self.temp_dir / "dados")
@@ -80,11 +178,11 @@ class TestTabsEntradaConfig(GuiTestCase):
         tbl = janela.tab_arquivos.tabela_encontros
         self.assertEqual(tbl.rowCount(), 2)
         self.assertEqual(tbl.item(0, 1).text(), "dia_1.csv")
-        self.assertEqual(tbl.item(0, 4).text(), "08:00")
-        self.assertEqual(tbl.item(0, 5).text(), "12:00")
+        self.assertEqual(tbl.item(0, 4).text(), "08:00:00")
+        self.assertEqual(tbl.item(0, 5).text(), "12:00:00")
         self.assertEqual(tbl.item(1, 1).text(), "dia_2.csv")
-        self.assertEqual(tbl.item(1, 4).text(), "14:00")
-        self.assertEqual(tbl.item(1, 5).text(), "18:00")
+        self.assertEqual(tbl.item(1, 4).text(), "14:00:00")
+        self.assertEqual(tbl.item(1, 5).text(), "18:00:00")
 
         # 3. Aba 2 recebeu automaticamente soma de tempos médios (8h) e datas (10/08 a 11/08)
         self.assertEqual(janela.tab_config.spin_carga_horaria.value(), 8.0)
@@ -95,14 +193,14 @@ class TestTabsEntradaConfig(GuiTestCase):
         # 4. Edição individual de horário na célula da tabela persiste no curso.json
         tbl.item(0, 4).setText("08:30")
         _, cfg_pos_h = obter_curso(id_curso, raiz=raiz)
-        self.assertEqual(cfg_pos_h.encontros[0].horario_inicio, "08:30")
+        self.assertEqual(cfg_pos_h.encontros[0].horario_inicio, "08:30:00")
 
         # 5. Aplicar horário para todos
         janela.tab_arquivos.txt_todos_ini.setText("09:00")
         janela.tab_arquivos.txt_todos_fim.setText("12:00")
         janela.tab_arquivos._ao_aplicar_todos()
-        self.assertEqual(tbl.item(1, 4).text(), "09:00")
-        self.assertEqual(tbl.item(1, 5).text(), "12:00")
+        self.assertEqual(tbl.item(1, 4).text(), "09:00:00")
+        self.assertEqual(tbl.item(1, 5).text(), "12:00:00")
 
         # 6. Salvar custo/e-mails ignorados na Aba 2 NÃO trava campos auto-preenchidos
         janela.tab_config.spin_custo_total.setValue(4500.0)
@@ -180,17 +278,17 @@ class TestTabsEntradaConfig(GuiTestCase):
         janela.tab_arquivos._normalizar_campo_lote(janela.tab_arquivos.txt_todos_ini)
         janela.tab_arquivos.txt_todos_fim.setText("12h")
         janela.tab_arquivos._normalizar_campo_lote(janela.tab_arquivos.txt_todos_fim)
-        self.assertEqual(janela.tab_arquivos.txt_todos_ini.text(), "08:30")
-        self.assertEqual(janela.tab_arquivos.txt_todos_fim.text(), "12:00")
+        self.assertEqual(janela.tab_arquivos.txt_todos_ini.text(), "08:30:00")
+        self.assertEqual(janela.tab_arquivos.txt_todos_fim.text(), "12:00:00")
 
         tbl = janela.tab_arquivos.tabela_encontros
         tbl.item(0, 4).setText("9")
         tbl.item(0, 5).setText("1730")
-        self.assertEqual(tbl.item(0, 4).text(), "09:00")
-        self.assertEqual(tbl.item(0, 5).text(), "17:30")
+        self.assertEqual(tbl.item(0, 4).text(), "09:00:00")
+        self.assertEqual(tbl.item(0, 5).text(), "17:30:00")
         _, cfg_h = obter_curso(id_curso, raiz=raiz)
-        self.assertEqual(cfg_h.encontros[0].horario_inicio, "09:00")
-        self.assertEqual(cfg_h.encontros[0].horario_fim, "17:30")
+        self.assertEqual(cfg_h.encontros[0].horario_inicio, "09:00:00")
+        self.assertEqual(cfg_h.encontros[0].horario_fim, "17:30:00")
 
         # 3. Aba 2: calendário popup, digitação flexível de data e validação em tempo real
         janela.tabs.setCurrentIndex(1)

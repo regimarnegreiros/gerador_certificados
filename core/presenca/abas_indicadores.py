@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from core.certificados import formatar_carga_horaria
+from core.config import format_time_str, parse_time
 from core.emails import renderizar_assunto_email
 from core.presenca.abas_participacao import _calcular_tempo_medio_encontro_seg
 from core.presenca.teams_parser import calcular_duracoes_realizadas_encontros
@@ -287,8 +288,11 @@ def formatar_valor_configuracao(chave: str, valor: Any, config: Dict[str, Any]) 
 
     if chave in ("HORARIO_INICIO", "HORARIO_FIM"):
         if hasattr(valor, "strftime"):
-            return valor.strftime("%H:%M:%S") if valor.second else valor.strftime("%H:%M")
-        return val_str
+            return format_time_str(valor)
+        try:
+            return format_time_str(parse_time(val_str))
+        except ValueError:
+            return val_str
 
     if chave == "CARGA_HORARIA":
         return formatar_carga_horaria(val_str)

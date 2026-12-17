@@ -5,7 +5,7 @@ Parsers, normalizadores e autocorreção guiada de datas, horários, e-mails e v
 import calendar
 from datetime import datetime, time, timedelta
 import re
-from typing import Any, List, Tuple
+from typing import Any, List, Optional, Tuple
 
 
 def parse_date(date_str: str) -> datetime:
@@ -117,10 +117,10 @@ def parse_time(time_str: str) -> time:
 
 
 def format_time_str(t: Optional[time]) -> str:
-    """Formata datetime.time para 'HH:MM' (ou 'HH:MM:SS' se houver segundos)."""
+    """Formata um limite de recorte em HH:MM:SS, inclusive quando os segundos são zero."""
     if t is None:
         return ""
-    return t.strftime("%H:%M:%S") if t.second else t.strftime("%H:%M")
+    return t.strftime("%H:%M:%S")
 
 
 def corrigir_data_automatica(date_str: str, fallback: str = "") -> str:
@@ -255,14 +255,14 @@ def corrigir_horario_automatico(
 def corrigir_intervalo_horarios(
     h_ini: str,
     h_fim: str,
-    duracao_padrao_min: int = 60,
+    duracao_padrao_min: float = 60,
 ) -> Tuple[str, str]:
     """
     Normaliza par (início, fim) e, se ambos estiverem preenchidos com fim <= início,
     ajusta automaticamente o horário de término mantendo o intervalo válido.
     """
-    ini_norm = corrigir_horario_automatico(h_ini, fallback="") if str(h_ini or "").strip() else ""
-    fim_norm = corrigir_horario_automatico(h_fim, fallback="") if str(h_fim or "").strip() else ""
+    ini_norm = corrigir_horario_automatico(h_ini, permitir_segundos=True)
+    fim_norm = corrigir_horario_automatico(h_fim, permitir_segundos=True)
     if not ini_norm or not fim_norm:
         return ini_norm, fim_norm
 
@@ -272,15 +272,15 @@ def corrigir_intervalo_horarios(
         return ini_norm, fim_norm
 
     dt_base = datetime(2000, 1, 1, t_ini.hour, t_ini.minute, t_ini.second)
-    dur_min = max(15, int(duracao_padrao_min or 60))
+    dur_min = max(15, duracao_padrao_min or 60)
     dt_fim = dt_base + timedelta(minutes=dur_min)
-    limite = datetime(2000, 1, 1, 23, 59, 0)
+    limite = datetime(2000, 1, 1, 23, 59, 59)
     if dt_fim > limite:
         dt_fim = limite
     if dt_fim <= dt_base:
         dt_base = datetime(2000, 1, 1, 23, 0, 0)
         dt_fim = limite
-    return dt_base.strftime("%H:%M"), dt_fim.strftime("%H:%M")
+    return format_time_str(dt_base.time()), format_time_str(dt_fim.time())
 
 
 _RE_EMAIL_BASICO = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")

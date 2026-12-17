@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from core.caminhos import abrir_arquivo, existe_com_fallback, garantir_diretorio
-from core.config.parsers import normalizar_lista_emails
+from core.config.parsers import format_time_str, normalizar_lista_emails, parse_time
 
 
 CURRENT_CURSO_SCHEMA_VERSION = 1
@@ -54,13 +54,23 @@ class EncontroConfig:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "EncontroConfig":
+        def ler_horario(chave: str) -> str:
+            valor = str(data.get(chave, "")).strip()
+            if not valor:
+                return ""
+            try:
+                return format_time_str(parse_time(valor))
+            except ValueError:
+                # A validação do curso deve poder indicar o valor inválido original.
+                return valor
+
         return cls(
             arquivo=str(data.get("arquivo", "")).strip(),
             data_detectada=str(data.get("data_detectada", "")).strip(),
             tempo_medio_segundos=int(data.get("tempo_medio_segundos", 0) or 0),
             duracao_segundos=int(data.get("duracao_segundos", 0) or 0),
-            horario_inicio=str(data.get("horario_inicio", "")).strip(),
-            horario_fim=str(data.get("horario_fim", "")).strip(),
+            horario_inicio=ler_horario("horario_inicio"),
+            horario_fim=ler_horario("horario_fim"),
         )
 
 

@@ -217,7 +217,7 @@ class TestWidgetsTema(GuiTestCase):
         self.assertEqual(corrigir_horario_automatico("08:"), "08:00")
         self.assertEqual(corrigir_horario_automatico("830"), "08:30")
         self.assertEqual(corrigir_horario_automatico("abc", fallback="08:00"), "08:00")
-        self.assertEqual(corrigir_intervalo_horarios("14:00", "12:00", duracao_padrao_min=240), ("14:00", "18:00"))
+        self.assertEqual(corrigir_intervalo_horarios("14:00", "12:00", duracao_padrao_min=240), ("14:00:00", "18:00:00"))
 
         # 2. Simulação de digitação humana com letras e valores absurdos
         campo_hora = CampoHorarioLineEdit()
@@ -228,7 +228,7 @@ class TestWidgetsTema(GuiTestCase):
         campo_hora.clear()
         QTest.keyClicks(campo_hora, "xyz2590")
         campo_hora.corrigir_agora()
-        self.assertEqual(campo_hora.text(), "23:59")
+        self.assertEqual(campo_hora.text(), "23:59:00")
         campo_hora.close()
 
         campo_data = CampoDataWidget()
@@ -279,34 +279,34 @@ class TestWidgetsTema(GuiTestCase):
             self.assertIsNotNone(w_ini)
             self.assertTrue(w_ini.btn_subir.isVisibleTo(tbl) or w_ini.btn_subir.isEnabled())
             w_ini.btn_subir.click()
-            self.assertEqual(tbl.item(0, 4).text(), "08:15")
+            self.assertEqual(tbl.item(0, 4).text(), "08:15:00")
             w_fim.btn_descer.click()
-            self.assertEqual(tbl.item(0, 5).text(), "11:45")
+            self.assertEqual(tbl.item(0, 5).text(), "11:45:00")
 
             # Ao mudar início de 08:15 para 14:00 (com fim em 11:45), ajusta intervalo automaticamente
             tbl.item(0, 4).setText("14:00")
-            self.assertEqual(tbl.item(0, 4).text(), "14:00")
-            self.assertEqual(tbl.item(0, 5).text(), "17:30")
+            self.assertEqual(tbl.item(0, 4).text(), "14:00:00")
+            self.assertEqual(tbl.item(0, 5).text(), "17:30:00")
 
             # Lote com campos vazios ou apenas um preenchido NÃO habilita e NÃO apaga horários da tabela
             janela.tab_arquivos.txt_todos_ini.clear()
             janela.tab_arquivos.txt_todos_fim.clear()
             self.assertFalse(janela.tab_arquivos.btn_aplicar_todos.isEnabled())
             janela.tab_arquivos._ao_aplicar_todos()
-            self.assertEqual(tbl.item(0, 4).text(), "14:00")
-            self.assertEqual(tbl.item(0, 5).text(), "17:30")
+            self.assertEqual(tbl.item(0, 4).text(), "14:00:00")
+            self.assertEqual(tbl.item(0, 5).text(), "17:30:00")
 
             janela.tab_arquivos.txt_todos_ini.setText("08:00")
             self.assertFalse(janela.tab_arquivos.btn_aplicar_todos.isEnabled())
             janela.tab_arquivos._ao_aplicar_todos()
-            self.assertEqual(tbl.item(0, 4).text(), "14:00")
+            self.assertEqual(tbl.item(0, 4).text(), "14:00:00")
 
             # Em lote invertido, ajusta fim automaticamente para manter intervalo válido
             janela.tab_arquivos.txt_todos_ini.setText("25:70")
             janela.tab_arquivos.txt_todos_fim.setText("09:00")
             janela.tab_arquivos._ao_aplicar_todos()
-            self.assertEqual(janela.tab_arquivos.txt_todos_ini.text(), "23:00")
-            self.assertEqual(janela.tab_arquivos.txt_todos_fim.text(), "23:59")
+            self.assertEqual(janela.tab_arquivos.txt_todos_ini.text(), "23:59:00")
+            self.assertEqual(janela.tab_arquivos.txt_todos_fim.text(), "23:59:59")
 
             # Recalcular pelos CSVs na Aba 2 e na Aba 1 NÃO apaga Custo total do curso alterado pelo usuário
             janela.tab_config.spin_custo_total.setValue(4500.0)

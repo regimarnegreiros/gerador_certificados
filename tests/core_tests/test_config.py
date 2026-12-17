@@ -121,8 +121,8 @@ class TestConfig(TempDirTestCase):
         )
         cfg = validar_curso_config(cfg_obj)
         self.assertEqual(len(cfg["ENCONTROS"]), 2)
-        self.assertEqual(cfg["ENCONTROS"][0]["horario_inicio"], "08:00")
-        self.assertEqual(cfg["ENCONTROS"][1]["horario_fim"], "18:00")
+        self.assertEqual(cfg["ENCONTROS"][0]["horario_inicio"], "08:00:00")
+        self.assertEqual(cfg["ENCONTROS"][1]["horario_fim"], "18:00:00")
 
         # Horário de fim anterior ou igual ao início deve falhar
         raw_inv = {

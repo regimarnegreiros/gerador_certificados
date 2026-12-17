@@ -3,6 +3,7 @@ Aba 1: Importação de arquivos de entrada (arrastar-e-soltar) e configuração
 individual de Horário de Início e Horário de Fim por lista de presença.
 """
 
+from datetime import date, datetime
 from pathlib import Path
 from typing import List, Optional
 
@@ -50,6 +51,22 @@ from gui.widgets.tables import (
 )
 from gui.widgets.drop_zone import DropZoneWidget
 from gui.widgets.time_input import CampoHorarioWidget
+
+
+def _duracao_intervalo_segundos(inicio: str, fim: str) -> int:
+    """Duração da janela configurada, sem consultar a presença dos participantes."""
+    if not inicio or not fim:
+        return 0
+    try:
+        delta = datetime.combine(date.min, parse_time(fim)) - datetime.combine(date.min, parse_time(inicio))
+    except ValueError:
+        return 0
+    return max(0, int(delta.total_seconds()))
+
+
+def _texto_duracao(inicio: str, fim: str) -> str:
+    segundos = _duracao_intervalo_segundos(inicio, fim)
+    return segundos_em_formato_hh_mm_ss(segundos) if segundos else "-"
 
 
 class TabArquivosWidget(QWidget):
@@ -149,12 +166,12 @@ class TabArquivosWidget(QWidget):
         lbl_lote.setProperty("class", "MutedText")
         lbl_lote_ini = QLabel("Início:")
         lbl_lote_ini.setProperty("class", "MutedText")
-        self.txt_todos_ini = CampoHorarioWidget(placeholder="HH:MM (08:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
+        self.txt_todos_ini = CampoHorarioWidget(alinhamento=Qt.AlignmentFlag.AlignLeft)
         self.txt_todos_ini.setFixedWidth(148)
         self.txt_todos_ini.textChanged.connect(self._atualizar_estado_lote)
         lbl_lote_fim = QLabel("Fim:")
         lbl_lote_fim.setProperty("class", "MutedText")
-        self.txt_todos_fim = CampoHorarioWidget(placeholder="HH:MM (12:00)", alinhamento=Qt.AlignmentFlag.AlignLeft)
+        self.txt_todos_fim = CampoHorarioWidget(alinhamento=Qt.AlignmentFlag.AlignLeft)
         self.txt_todos_fim.setFixedWidth(148)
         self.txt_todos_fim.textChanged.connect(self._atualizar_estado_lote)
 
@@ -173,19 +190,22 @@ class TabArquivosWidget(QWidget):
         enc_layout.addWidget(self.widget_lote)
 
         self.lbl_dica_h = QLabel(
-            "Os horários vêm pré-preenchidos da Seção 1 (Resumo). "
-            "Digite no padrão HH:MM (ex.: 08:30) ou clique nas setas ↑/↓ — intervalos e limites são ajustados automaticamente."
+            "Digite o horário em HH:MM:SS (ex.: 08:30:00) ou use as setas para ajustar 15 minutos. "
+            "Para restaurar o horário da Seção 1 (Resumo), apague o valor na tabela e confirme."
         )
         self.lbl_dica_h.setProperty("class", "MutedText")
         self.lbl_dica_h.setWordWrap(True)
         enc_layout.addWidget(self.lbl_dica_h)
 
         self.tabela_encontros = TabelaAutoExpansivel(0, 7)
+        self.tabela_encontros.setObjectName("TabelaEncontros")
+        # Tab deve concluir a edição no campo de horário e passar ao próximo controle.
+        self.tabela_encontros.setTabKeyNavigation(False)
         self.tabela_encontros.setHorizontalHeaderLabels([
             "Encontro",
             "Arquivo",
             "Data",
-            "Tempo Médio",
+            "Duração do intervalo",
             "Horário Início",
             "Horário Fim",
             "Ação",
@@ -224,7 +244,7 @@ class TabArquivosWidget(QWidget):
         if tbl.isVisible() and tbl.viewport().width() > 0 and tbl.columnCount() == 7:
             larg_vp = tbl.viewport().width()
             outras = sum(tbl.columnWidth(c) for c in range(7) if c != 1)
-            larg_arq = max(135, larg_vp - outras)
+            larg_arq = max(112, larg_vp - outras)
             if tbl.columnWidth(1) != larg_arq:
                 tbl.setColumnWidth(1, larg_arq)
         ajustar_altura_tabela_por_linhas(
@@ -265,13 +285,7 @@ class TabArquivosWidget(QWidget):
             self.lbl_tit_encontros.setText("Lista de Presença Carregada e Recorte de Horário")
             self.btn_recalcular.setText("Recalcular pelo CSV")
             self.widget_lote.setVisible(False)
-            self.lbl_dica_h.setText(
-                "Os horários vêm pré-preenchidos da Seção 1 (Resumo). "
-                "Ajuste Horário Início / Fim no padrão HH:MM para descartar tempo de sala aberta antes ou depois da palestra."
-            )
-            self.tabela_encontros.setHorizontalHeaderLabels([
-                "Evento", "Arquivo", "Data", "Tempo Médio", "Horário Início", "Horário Fim", "Ação"
-            ])
+            self.tabela_encontros.horizontalHeaderItem(0).setText("Evento")
             self.btn_avancar.setText("Avançar para Configurações →")
         else:
             self.lbl_tit_entradas.setText("Arquivos de Entrada do Curso")
@@ -291,13 +305,7 @@ class TabArquivosWidget(QWidget):
             self.lbl_tit_encontros.setText("Encontros Detectados e Horários Individuais")
             self.btn_recalcular.setText("Recalcular pelos CSVs")
             self.widget_lote.setVisible(True)
-            self.lbl_dica_h.setText(
-                "Os horários vêm pré-preenchidos da Seção 1 (Resumo). "
-                "Digite no padrão HH:MM (ex.: 08:30) ou clique nas setas ↑/↓ — intervalos e limites são ajustados automaticamente."
-            )
-            self.tabela_encontros.setHorizontalHeaderLabels([
-                "Encontro", "Arquivo", "Data", "Tempo Médio", "Horário Início", "Horário Fim", "Ação"
-            ])
+            self.tabela_encontros.horizontalHeaderItem(0).setText("Encontro")
             self.btn_avancar.setText("Avançar para Dados e Critérios →")
 
         # Estado da lista de convidados
@@ -341,11 +349,11 @@ class TabArquivosWidget(QWidget):
 
                 item_enc = QTableWidgetItem("Palestra" if eh_palestra else f"Encontro {idx + 1}")
                 item_arq = QTableWidgetItem(enc.arquivo)
+                item_arq.setToolTip(enc.arquivo)
                 item_data = QTableWidgetItem(enc.data_detectada or "-")
-                tm_txt = segundos_em_formato_hh_mm_ss(enc.tempo_medio_segundos) if enc.tempo_medio_segundos > 0 else "-"
-                item_tm = QTableWidgetItem(tm_txt)
+                item_duracao = QTableWidgetItem(_texto_duracao(enc.horario_inicio, enc.horario_fim))
 
-                for item in (item_enc, item_arq, item_data, item_tm):
+                for item in (item_enc, item_arq, item_data, item_duracao):
                     item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
                     if item is not item_arq:
                         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -365,18 +373,18 @@ class TabArquivosWidget(QWidget):
                 self.tabela_encontros.setItem(row, 0, item_enc)
                 self.tabela_encontros.setItem(row, 1, item_arq)
                 self.tabela_encontros.setItem(row, 2, item_data)
-                self.tabela_encontros.setItem(row, 3, item_tm)
+                self.tabela_encontros.setItem(row, 3, item_duracao)
                 self.tabela_encontros.setItem(row, 4, item_ini)
                 self.tabela_encontros.setItem(row, 5, item_fim)
 
-                w_ini = CampoHorarioWidget(placeholder="HH:MM", permitir_vazio=True, compacto=True)
+                w_ini = CampoHorarioWidget(compacto=True)
                 w_ini.setText(enc.horario_inicio)
                 w_ini.editingFinished.connect(
                     lambda arq_n=enc.arquivo: self._ao_editar_widget_horario(arq_n, 4)
                 )
                 self.tabela_encontros.setCellWidget(row, 4, w_ini)
 
-                w_fim = CampoHorarioWidget(placeholder="HH:MM", permitir_vazio=True, compacto=True)
+                w_fim = CampoHorarioWidget(compacto=True)
                 w_fim.setText(enc.horario_fim)
                 w_fim.editingFinished.connect(
                     lambda arq_n=enc.arquivo: self._ao_editar_widget_horario(arq_n, 5)
@@ -392,8 +400,8 @@ class TabArquivosWidget(QWidget):
 
             ajustar_colunas_tabela(
                 self.tabela_encontros,
-                larguras_minimas={0: 78, 1: 135, 2: 86, 3: 90, 4: 108, 5: 108, 6: 94},
-                larguras_maximas={1: 230, 4: 122, 5: 122, 6: 98},
+                larguras_minimas={1: 112, 2: 88, 3: 154, 4: 112, 5: 112},
+                larguras_maximas={0: 88, 1: 230, 2: 88, 3: 154, 4: 112, 5: 112, 6: 98},
                 col_expandir=1,
                 altura_linha=38,
             )
@@ -504,19 +512,11 @@ class TabArquivosWidget(QWidget):
         ant_ini = str(ini_item.data(Qt.ItemDataRole.UserRole) or "")
         ant_fim = str(fim_item.data(Qt.ItemDataRole.UserRole) or "")
 
-        h_ini = corrigir_horario_automatico(h_ini_raw, fallback=ant_ini) if h_ini_raw else ""
-        h_fim = corrigir_horario_automatico(h_fim_raw, fallback=ant_fim) if h_fim_raw else ""
+        h_ini = corrigir_horario_automatico(h_ini_raw, fallback=ant_ini, permitir_segundos=True)
+        h_fim = corrigir_horario_automatico(h_fim_raw, fallback=ant_fim, permitir_segundos=True)
 
-        duracao_min = 60
-        if coluna_editada == 4 and ant_ini and ant_fim:
-            try:
-                t1 = parse_time(ant_ini)
-                t2 = parse_time(ant_fim)
-                diff = (t2.hour * 60 + t2.minute) - (t1.hour * 60 + t1.minute)
-                if diff >= 15:
-                    duracao_min = diff
-            except Exception:
-                pass
+        duracao_anterior = _duracao_intervalo_segundos(ant_ini, ant_fim)
+        duracao_min = duracao_anterior / 60 if coluna_editada == 4 and duracao_anterior >= 900 else 60
 
         h_ini_corr, h_fim_corr = corrigir_intervalo_horarios(h_ini, h_fim, duracao_padrao_min=duracao_min)
         if h_ini_corr == ant_ini and h_fim_corr == ant_fim:
@@ -524,20 +524,25 @@ class TabArquivosWidget(QWidget):
             self._sincronizar_widgets_linha(row, h_ini_corr, h_fim_corr)
             return
 
-        cfg_novo = atualizar_horario_encontro(self._pasta_curso, nome_arq, h_ini_corr, h_fim_corr)
+        try:
+            cfg_novo = atualizar_horario_encontro(self._pasta_curso, nome_arq, h_ini_corr, h_fim_corr)
+        except (ValueError, OSError) as exc:
+            self._sincronizar_widgets_linha(row, ant_ini, ant_fim)
+            self.log_solicitado.emit("aviso", f"Horários mantidos para '{nome_arq}'. {exc}")
+            return
         self._cfg = cfg_novo
-        enc_atual = next((e for e in cfg_novo.encontros if e.arquivo == nome_arq), None)
-        if enc_atual is not None:
-            self._sincronizar_widgets_linha(row, enc_atual.horario_inicio, enc_atual.horario_fim)
+        enc_atual = next(e for e in cfg_novo.encontros if e.arquivo == nome_arq)
+        self._sincronizar_widgets_linha(row, enc_atual.horario_inicio, enc_atual.horario_fim)
         self.curso_atualizado.emit(cfg_novo)
         self.log_solicitado.emit(
             "info",
-            f"Horário atualizado para '{nome_arq}': {h_ini_corr or '-'} às {h_fim_corr or '-'}",
+            f"Horário atualizado para '{nome_arq}': {enc_atual.horario_inicio or '-'} às {enc_atual.horario_fim or '-'}",
         )
 
     def _sincronizar_widgets_linha(self, row: int, h_ini: str, h_fim: str) -> None:
         self._preenchendo_tabela = True
         try:
+            self.tabela_encontros.item(row, 3).setText(_texto_duracao(h_ini, h_fim))
             ini_item = self.tabela_encontros.item(row, 4)
             fim_item = self.tabela_encontros.item(row, 5)
             if ini_item:
