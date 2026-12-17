@@ -549,7 +549,7 @@ class TestPresencaParser(TempDirTestCase):
         resumo = ler_resumo_reuniao(arq)
         self.assertEqual(resumo["data"], "02/08/2026")
         self.assertEqual(resumo["horario_inicio"], "08:05:10")
-        self.assertEqual(resumo["horario_fim"], "12:10")
+        self.assertEqual(resumo["horario_fim"], "12:10:00")
         self.assertEqual(resumo["tempo_medio_segundos"], 12000)
 
 

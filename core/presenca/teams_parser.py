@@ -477,8 +477,8 @@ def ler_resumo_reuniao(caminho: Path) -> Dict[str, Any]:
     - 'datetime_fim': objeto datetime de término da reunião (se disponível)
     - 'hora_inicio_raw': texto bruto do campo 'Hora de início'
     - 'hora_termino_raw': texto bruto do campo 'Hora de término'
-    - 'horario_inicio': horário formatado HH:MM (24h) de início
-    - 'horario_fim': horário formatado HH:MM (24h) de término
+    - 'horario_inicio': horário formatado HH:MM:SS (24h) de início
+    - 'horario_fim': horário formatado HH:MM:SS (24h) de término
     - 'duracao_str': duração da reunião (ex: '4h 2m 32s')
     - 'duracao_segundos': duração da reunião em segundos
     - 'tempo_medio_str': tempo médio de participação (ex: '3h 15m 10s')
@@ -505,8 +505,7 @@ def ler_resumo_reuniao(caminho: Path) -> Dict[str, Any]:
     for enc in encodings:
         try:
             with abrir_arquivo(caminho, mode="r", encoding=enc, errors="replace") as f:
-                linhas = f.readlines()
-                for linha in linhas:
+                for linha in f:
                     limpa = linha.strip().strip('"\'').lower()
                     if limpa.startswith("2. participantes") or "2. participantes" in limpa:
                         break

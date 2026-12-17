@@ -80,6 +80,14 @@ class TestPalestrasGui(GuiTestCase):
         janela.tab_arquivos._ao_importar_presencas([str(csv_1)])
         self.assertEqual(janela.tab_arquivos.tabela_encontros.rowCount(), 1)
         self.assertEqual(janela.tab_arquivos.tabela_encontros.item(0, 0).text(), "Palestra")
+        tabela = janela.tab_arquivos.tabela_encontros
+        self.assertEqual(tabela.horizontalHeaderItem(3).text(), "Duração do intervalo")
+        self.assertEqual(tabela.item(0, 3).text(), "02:00:00")
+        tabela.item(0, 4).setText("14:15:35")
+        self.assertEqual(tabela.item(0, 3).text(), "01:44:25")
+        tabela.item(0, 4).setText("")
+        self.assertEqual(tabela.cellWidget(0, 4).text(), "14:00:00")
+        self.assertEqual(tabela.item(0, 3).text(), "02:00:00")
 
         janela.tab_arquivos._ao_importar_presencas([str(csv_2)])
         self.assertEqual(janela.tab_arquivos.tabela_encontros.rowCount(), 1)

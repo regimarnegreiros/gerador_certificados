@@ -90,7 +90,7 @@ class TestMainWindowDiagnostico(GuiTestCase):
             encoding="utf-16",
         )
         meta_curta = extrair_metadados_resumo_presenca(arq_curto)
-        self.assertEqual(meta_curta.horario_inicio, "08:00")
+        self.assertEqual(meta_curta.horario_inicio, "08:00:00")
         self.assertEqual(meta_curta.horario_fim, "")
 
         arq_serv = staging / "servidores.xlsx"

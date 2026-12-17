@@ -1,5 +1,5 @@
 """
-Campos guiados para horários ('HH:MM') e duração de justificativa ('HH:MM:SS')
+Campos guiados para horários e duração de justificativa ('HH:MM:SS')
 com bloqueio de teclas inválidas e correção automática de faixa.
 """
 
@@ -23,11 +23,11 @@ from gui.widgets.masked_line_edit import CampoMascaradoBase
 
 
 class CampoHorarioLineEdit(CampoMascaradoBase):
-    """Campo guiado HH:MM que impede letras e ajusta hora/minuto para faixa válida."""
+    """Campo guiado HH:MM:SS que ajusta horas, minutos e segundos para a faixa válida."""
 
     def __init__(
         self,
-        placeholder: str = "HH:MM (ex: 08:30)",
+        placeholder: str = "HH:MM:SS",
         permitir_vazio: bool = True,
         alinhamento: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft,
         parent=None,
@@ -35,8 +35,8 @@ class CampoHorarioLineEdit(CampoMascaradoBase):
         super().__init__(
             separador=":",
             separadores_alternativos=(".", ",", ";"),
-            max_digitos=4,
-            corrigir_fn=lambda txt, fb: corrigir_horario_automatico(txt, fallback=fb),
+            max_digitos=6,
+            corrigir_fn=lambda txt, fb: corrigir_horario_automatico(txt, fallback=fb, permitir_segundos=True),
             permitir_vazio=permitir_vazio,
             passo_fn=self._incrementar_minutos,
             parent=parent,
@@ -50,16 +50,16 @@ class CampoHorarioLineEdit(CampoMascaradoBase):
             base = datetime(2000, 1, 1, 8, 0)
         else:
             t = parse_time(atual)
-            base = datetime(2000, 1, 1, t.hour, t.minute) + timedelta(minutes=15 * direcao)
+            base = datetime(2000, 1, 1, t.hour, t.minute, t.second) + timedelta(minutes=15 * direcao)
         min_dt = datetime(2000, 1, 1, 0, 0)
-        max_dt = datetime(2000, 1, 1, 23, 59)
+        max_dt = datetime(2000, 1, 1, 23, 59, 59)
         base = max(min_dt, min(max_dt, base))
-        novo = base.strftime("%H:%M")
+        novo = base.strftime("%H:%M:%S")
         self._aplicar_texto_com_cursor(novo, len(novo))
         self.registrar_valor_valido(novo)
 
     def _formatar_digitos(self, digitos: str, preservar_barra_final: bool = False) -> str:
-        d = digitos[:4]
+        d = digitos[:6]
         if not d:
             return ""
         if len(d) == 1:
@@ -70,7 +70,12 @@ class CampoHorarioLineEdit(CampoMascaradoBase):
         if len(d) == 3:
             return f"{hh:02d}:{d[2]}"
         mm = min(59, int(d[2:4]))
-        return f"{hh:02d}:{mm:02d}"
+        prefixo = f"{hh:02d}:{mm:02d}"
+        if len(d) == 4:
+            return prefixo + (":" if preservar_barra_final else "")
+        if len(d) == 5:
+            return f"{prefixo}:{d[4]}"
+        return f"{prefixo}:{min(59, int(d[4:6])):02d}"
 
     def _formatar_enquanto_digita(self, digitos: str, digitos_antes: int) -> tuple[str, int]:
         if len(digitos) == 1 and int(digitos[0]) >= 3:
@@ -81,14 +86,14 @@ class CampoHorarioLineEdit(CampoMascaradoBase):
 
 
 class CampoHorarioWidget(QWidget):
-    """Campo HH:MM guiado com setas visíveis ↑/↓ para incremento rápido de 15 min."""
+    """Campo HH:MM:SS guiado com setas visíveis ↑/↓ para incremento rápido de 15 min."""
 
     textChanged = Signal(str)
     editingFinished = Signal()
 
     def __init__(
         self,
-        placeholder: str = "HH:MM",
+        placeholder: str = "HH:MM:SS",
         permitir_vazio: bool = True,
         alinhamento: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
         compacto: bool = False,
@@ -178,7 +183,7 @@ class CampoHorarioWidget(QWidget):
         return self.line_edit.corrigir_agora()
 
     def sizeHint(self) -> QSize:
-        return QSize(104 if self._compacto else 155, 30 if self._compacto else 32)
+        return QSize(112 if self._compacto else 155, 30 if self._compacto else 32)
 
     def registrar_valor_valido(self, valor: str) -> None:
         self.line_edit.registrar_valor_valido(valor)

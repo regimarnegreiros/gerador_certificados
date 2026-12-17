@@ -317,26 +317,32 @@ def atualizar_horario_encontro(
     horario_inicio: str,
     horario_fim: str,
 ) -> CursoConfig:
-    """Atualiza o horário de início e término de um encontro específico."""
+    """Salva o recorte e restaura da Seção 1 os limites que foram apagados."""
     caminho_json = obter_caminho_curso_json(diretorio_curso)
     cfg = carregar_curso_json(caminho_json)
+    enc = next((e for e in cfg.encontros if e.arquivo == nome_arquivo), None)
+    if enc is None:
+        raise FileNotFoundError(f"Encontro não encontrado no curso: {nome_arquivo}")
 
     ini_fmt = format_time_str(parse_time(horario_inicio)) if str(horario_inicio).strip() else ""
     fim_fmt = format_time_str(parse_time(horario_fim)) if str(horario_fim).strip() else ""
+    restaurar_inicio = not ini_fmt and bool(enc.horario_inicio)
+    restaurar_fim = not fim_fmt and bool(enc.horario_fim)
+    if restaurar_inicio or restaurar_fim:
+        arquivo = obter_pasta_presencas_curso(diretorio_curso) / enc.arquivo
+        resumo = extrair_metadados_resumo_presenca(arquivo)
+        if restaurar_inicio:
+            ini_fmt = resumo.horario_inicio
+        if restaurar_fim:
+            fim_fmt = resumo.horario_fim
+        if (restaurar_inicio and not ini_fmt) or (restaurar_fim and not fim_fmt):
+            raise ValueError("Não foi possível recuperar o horário original na Seção 1 do CSV.")
+
     if ini_fmt and fim_fmt and parse_time(fim_fmt) <= parse_time(ini_fmt):
         raise ValueError("O horário de término deve ser posterior ao horário de início.")
 
-    encontrado = False
-    for enc in cfg.encontros:
-        if enc.arquivo == nome_arquivo:
-            enc.horario_inicio = ini_fmt
-            enc.horario_fim = fim_fmt
-            encontrado = True
-            break
-
-    if not encontrado:
-        raise FileNotFoundError(f"Encontro não encontrado no curso: {nome_arquivo}")
-
+    enc.horario_inicio = ini_fmt
+    enc.horario_fim = fim_fmt
     salvar_curso_json(caminho_json, cfg)
     return cfg
 

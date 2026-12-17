@@ -35,6 +35,35 @@ from core.cursos_repo import (
 
 class TestCursosRepo(TempDirTestCase):
 
+    def test_restaurar_fim_preserva_inicio_e_carga_ao_importar_outro_encontro(self):
+        from core.config import salvar_curso_json
+
+        curso, cfg = criar_curso("Curso", raiz=self.temp_dir / "dados")
+        cfg.carga_horaria = 8
+        cfg.campos_editados_manualmente = ["carga_horaria"]
+        salvar_curso_json(curso / "curso.json", cfg)
+        primeiro = self.temp_dir / "primeiro.csv"
+        primeiro.write_text(
+            "1. Resumo\nHora de início\t8/10/26, 7:45:12 AM\n"
+            "Hora de término\t8/10/26, 12:15:30 PM\nTempo médio de participação\t3h\n2. Participantes\n",
+            encoding="utf-16",
+        )
+        segundo = self.temp_dir / "segundo.csv"
+        segundo.write_text(
+            "1. Resumo\nHora de início\t8/11/26, 2:00:00 PM\n"
+            "Hora de término\t8/11/26, 5:00:01 PM\nTempo médio de participação\t2h\n2. Participantes\n",
+            encoding="utf-16",
+        )
+        importar_listas_presenca(curso, [primeiro])
+        atualizar_horario_encontro(curso, primeiro.name, "08:00:25", "12:00")
+        atualizar_horario_encontro(curso, primeiro.name, "08:00:25", "")
+        cfg = importar_listas_presenca(curso, [segundo])
+        self.assertEqual(
+            [(e.horario_inicio, e.horario_fim) for e in cfg.encontros],
+            [("08:00:25", "12:15:30"), ("14:00:00", "17:00:01")],
+        )
+        self.assertEqual(cfg.carga_horaria, 8)
+
     def test_listas_homonimas_preservam_encontros_e_ignoram_copias(self):
         curso, _ = criar_curso("Curso", raiz=self.temp_dir / "dados")
         pasta = curso / "entrada" / "presencas"
@@ -61,7 +90,7 @@ class TestCursosRepo(TempDirTestCase):
         nomes = ["AttendanceReport.csv", "AttendanceReport_2.csv", "AttendanceReport_3.csv"]
         self.assertEqual([e.arquivo for e in cfg.encontros], nomes)
         self.assertEqual(cfg.carga_horaria, 3)
-        self.assertEqual(cfg.encontros[0].horario_inicio, "08:15")
+        self.assertEqual(cfg.encontros[0].horario_inicio, "08:15:00")
         self.assertEqual(resumo.repetidas, [copia.name, a.name])
         self.assertEqual(resumo.importadas, [nomes[2]])
         self.assertEqual(resumo.renomeadas, [nomes[2]])
@@ -145,19 +174,19 @@ class TestCursosRepo(TempDirTestCase):
         self.assertEqual(cfg_pos.data_emissao, "12/08/2026")
         self.assertEqual(len(cfg_pos.encontros), 2)
         self.assertEqual(cfg_pos.encontros[0].arquivo, "encontro_a.csv")
-        self.assertEqual(cfg_pos.encontros[0].horario_inicio, "08:00")
-        self.assertEqual(cfg_pos.encontros[0].horario_fim, "12:00")
+        self.assertEqual(cfg_pos.encontros[0].horario_inicio, "08:00:00")
+        self.assertEqual(cfg_pos.encontros[0].horario_fim, "12:00:00")
         self.assertEqual(cfg_pos.encontros[1].arquivo, "encontro_b.csv")
-        self.assertEqual(cfg_pos.encontros[1].horario_inicio, "14:00")
-        self.assertEqual(cfg_pos.encontros[1].horario_fim, "18:00")
+        self.assertEqual(cfg_pos.encontros[1].horario_inicio, "14:00:00")
+        self.assertEqual(cfg_pos.encontros[1].horario_fim, "18:00:00")
 
         # 3. Atualiza horário individual e aplica em todos
         cfg_h = atualizar_horario_encontro(pasta_curso, "encontro_a.csv", "08:30", "11:30")
-        self.assertEqual(cfg_h.encontros[0].horario_inicio, "08:30")
+        self.assertEqual(cfg_h.encontros[0].horario_inicio, "08:30:00")
         self.assertEqual(calcular_tempo_sugerido_encontro(cfg_h, "encontro_a.csv"), 10800)
 
         cfg_todos = aplicar_horario_para_todos_encontros(pasta_curso, "09:00", "12:00")
-        self.assertTrue(all(e.horario_inicio == "09:00" and e.horario_fim == "12:00" for e in cfg_todos.encontros))
+        self.assertTrue(all(e.horario_inicio == "09:00:00" and e.horario_fim == "12:00:00" for e in cfg_todos.encontros))
 
         # 4. Justificativas: salvar, listar e remover
         cfg_j = salvar_justificativa(pasta_curso, "ALICE", "alice@anm.gov.br", "encontro_a.csv", 10800, "Atestado")

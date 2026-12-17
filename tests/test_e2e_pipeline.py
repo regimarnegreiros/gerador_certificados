@@ -464,6 +464,48 @@ class TestE2EPipeline(unittest.TestCase):
         self.assertEqual(df_int_enc.iloc[1]["ID"], 2)
         self.assertEqual(df_int_enc.iloc[1]["Data"], "15/09/2026")
 
+    def test_relatorio_preserva_segundos_do_resumo_sem_edicao_e_apos_restaurar(self):
+        from core.cursos_repo import atualizar_horario_encontro
+
+        csv = self.temp_staging / "segundos.csv"
+        csv.write_text(
+            "1. Resumo\n"
+            "Hora de início\t9/14/26, 8:00:00 AM\n"
+            "Hora de término\t9/14/26, 12:00:45 PM\n"
+            "Duração da reunião\t4h 0m 45s\n"
+            "Tempo médio de participação\t4h 0m 45s\n"
+            "2. Participantes\nNome\tEmail\tDuração da Reunião\n"
+            "Alice Silva\talice@anm.gov.br\t4h 0m 45s\n"
+            "3. Atividades em Reunião\nNome\tHorário de entrada\tHorário de saída\tDuração\tEmail\n"
+            "Alice Silva\t9/14/26, 8:00:00 AM\t9/14/26, 12:00:45 PM\t4h 0m 45s\talice@anm.gov.br\n",
+            encoding="utf-16",
+        )
+        importar_listas_presenca(self.temp_curso, [csv], substituir_existentes=True)
+        arquivos = validar_estrutura_curso(self.temp_curso)["arquivos"]
+        for etapa, limites, esperado in [
+            ("original", None, "4:00:45"),
+            ("editado", ("08:00:10", "12:00:30"), "4:00:20"),
+            ("restaurado", ("", ""), "4:00:45"),
+        ]:
+            with self.subTest(etapa=etapa):
+                if limites is not None:
+                    atualizar_horario_encontro(self.temp_curso, csv.name, *limites)
+                config = obter_configuracao(self.temp_curso)
+                saida = self.temp_staging / f"{etapa}.xlsx"
+                resultado = gerar_relatorio(
+                    caminho_servidores=arquivos["servidores"],
+                    caminho_convocados=arquivos["convidados"],
+                    arquivos_presenca=arquivos["presencas"],
+                    caminho_saida_excel=saida,
+                    carga_horaria_horas=config["CARGA_HORARIA"],
+                    tempo_comparecimento_minutos=config["TEMPO_MINIMO_PRESENCA_MINUTOS"],
+                    config=config,
+                )
+                self.assertEqual(resultado.set_index("Nome").at["ALICE SILVA", "CH Total"], esperado)
+                info = pd.read_excel(saida, sheet_name="Informações do Curso").set_index("Item")
+                horarios = info.loc[["Horário de Início", "Horário de Fim"], "Configuração"]
+                self.assertEqual(tuple(horarios), limites if etapa == "editado" else ("08:00:00", "12:00:45"))
+
     def test_pipeline_secao3_recorte_horario_e_linhas_repetidas(self):
         """
         Valida fluxo E2E completo com HORARIO_INICIO e HORARIO_FIM configurados
@@ -544,8 +586,8 @@ class TestE2EPipeline(unittest.TestCase):
 
             auditoria = validar_estrutura_curso(pasta)
             config = obter_configuracao(pasta)
-            self.assertEqual(config["ENCONTROS"][0]["horario_inicio"], "08:00")
-            self.assertEqual(config["ENCONTROS"][0]["horario_fim"], "12:00")
+            self.assertEqual(config["ENCONTROS"][0]["horario_inicio"], "08:00:00")
+            self.assertEqual(config["ENCONTROS"][0]["horario_fim"], "12:00:00")
 
             saida_excel = pasta / "saida" / "relatorio_presencas" / "Relatorio_Secao3.xlsx"
             df_cert = gerar_relatorio(
@@ -593,8 +635,8 @@ class TestE2EPipeline(unittest.TestCase):
             df_info = pd.read_excel(saida_excel, sheet_name="Informações do Curso")
             self.assertEqual(len(df_info), 11)
             mapa_info = dict(zip(df_info["Item"], df_info["Configuração"]))
-            self.assertEqual(mapa_info["Horário de Início"], "08:00")
-            self.assertEqual(mapa_info["Horário de Fim"], "12:00")
+            self.assertEqual(mapa_info["Horário de Início"], "08:00:00")
+            self.assertEqual(mapa_info["Horário de Fim"], "12:00:00")
 
             # Verifica preservação das referências de fórmula ($B$3, $B$8, $B$9) e interações da Seção 2
             import openpyxl
